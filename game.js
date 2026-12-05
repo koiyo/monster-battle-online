@@ -23,7 +23,7 @@
 // ===== カード定義（標準セット） =====
 // follower: { type:'follower', cost, atk, hp, ward?, rush?, fanfare?, lastwords? }
 // spell:    { type:'spell', cost, fx, needsTarget?: 'foe' | 'own' }
-// fx（共通の効果語彙）:
+// fx（共通の効果語彙）: 1つの効果オブジェクトに複数のキーを同時に持てる（複数効果）。
 //   dmgLeader n … 相手リーダーに n ダメージ
 //   healLeader n … 自分リーダーを n 回復
 //   draw n … n 枚ドロー
@@ -32,6 +32,11 @@
 //   dmgTarget n … 対象の相手フォロワーに n ダメージ（スペル専用・要ターゲット）
 //   destroyTarget true … 対象の相手フォロワーを破壊（スペル専用・要ターゲット）
 //   buffTarget [a,h] … 対象の自分のフォロワーを +a/+h（スペル専用・要ターゲット）
+// 数値効果はマイナスも可（意味は符号で反転する）:
+//   dmgLeader/dmgTarget/dmgAllFoe のマイナスは回復（最大HP・最大体力を超えない）、
+//   healLeader のマイナスは自分リーダーへのダメージ、
+//   draw のマイナスは手札をランダムに捨てる、
+//   buffTarget のマイナスは弱体化（攻撃力は0未満にならない。体力を0以下にすれば破壊される）。
 const CARDS = {
   // --- フォロワー（13種） ---
   slime:    { type: 'follower', name: 'スライム', icon: '🟢', color: '#58a05c', cost: 1, atk: 1, hp: 2, text: 'ぷにぷにした体。' },
@@ -78,8 +83,11 @@ const MAX_COPIES = 3;   // 同じカードは最大3枚まで
 // - カードIDは [a-zA-Z0-9_-]{1,64} のみ許可。カード種数は最大64種。
 // - 名前は24文字まで（空は不可）、アイコンは1文字、色は #RRGGBB 形式のみ、説明は80文字まで。
 // - コスト0〜10、フォロワーの攻撃0〜15／体力1〜20、
-//   効果数値は dmgLeader/healLeader/dmgAllFoe 0〜10、draw 0〜3、dmgTarget 0〜15、
-//   buffTarget は各0〜10 に丸める。destroyTarget は true のみ。summon はトークンのみ許可。
+//   効果数値はマイナスも許可し、既存の上限と対称な範囲に丸める：
+//   dmgLeader/healLeader/dmgAllFoe −10〜10、draw −3〜3、dmgTarget −15〜15、
+//   buffTarget は各 −10〜10。0 の効果キーは落とす。destroyTarget は true のみ。summon はトークンのみ許可。
+// - スペルに相手対象の効果（dmgTarget/destroyTarget）と自分のフォロワー対象の効果
+//   （buffTarget）が混在する場合は、相手対象を優先し buffTarget を落とす（対象は1つだけ）。
 // - スペルの対象要否（needsTarget）は効果からサーバー側で決め直す（送信値は信用しない）。
 // - トークン（slime_token）は編集不可で、常に標準定義をセットへ強制的に含める。
 // - デッキは30枚ちょうど・同名最大3枚・セットに存在するカードのみ（トークンは不可）。
@@ -93,23 +101,59 @@ function clampInt(v, min, max, fb) {
 }
 
 // 効果オブジェクトの検証。kind: 'follower'（ファンファーレ／ラストワード用）| 'spell'
-// 許可されたキーだけを残し、数値は上限に丸める。使えるキーが無ければ null。
+// 許可されたキーだけを残し、数値は上限と対称な範囲（マイナス可）に丸める。
+// 複数の効果キーを同時に保持できる。使えるキーが無ければ null。
 function sanitizeFx(raw, kind) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const fx = {};
-  const dmgLeader = clampInt(raw.dmgLeader, 0, 10, 0); if (dmgLeader) fx.dmgLeader = dmgLeader;
-  const healLeader = clampInt(raw.healLeader, 0, 10, 0); if (healLeader) fx.healLeader = healLeader;
-  const draw = clampInt(raw.draw, 0, 3, 0); if (draw) fx.draw = draw;
-  const dmgAllFoe = clampInt(raw.dmgAllFoe, 0, 10, 0); if (dmgAllFoe) fx.dmgAllFoe = dmgAllFoe;
+  const dmgLeader = clampInt(raw.dmgLeader, -10, 10, 0); if (dmgLeader) fx.dmgLeader = dmgLeader;
+  const healLeader = clampInt(raw.healLeader, -10, 10, 0); if (healLeader) fx.healLeader = healLeader;
+  const draw = clampInt(raw.draw, -3, 3, 0); if (draw) fx.draw = draw;
+  const dmgAllFoe = clampInt(raw.dmgAllFoe, -10, 10, 0); if (dmgAllFoe) fx.dmgAllFoe = dmgAllFoe;
   if (raw.summon === TOKEN_ID) fx.summon = TOKEN_ID;
   if (kind === 'spell') {
-    const dmgTarget = clampInt(raw.dmgTarget, 0, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
+    const dmgTarget = clampInt(raw.dmgTarget, -15, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
     if (raw.destroyTarget === true) fx.destroyTarget = true;
     if (Array.isArray(raw.buffTarget)) {
-      fx.buffTarget = [clampInt(raw.buffTarget[0], 0, 10, 0), clampInt(raw.buffTarget[1], 0, 10, 0)];
+      const b = [clampInt(raw.buffTarget[0], -10, 10, 0), clampInt(raw.buffTarget[1], -10, 10, 0)];
+      if (b[0] !== 0 || b[1] !== 0) fx.buffTarget = b;
     }
+    // 相手対象の効果と自軍対象の強化が混在したら、相手対象を優先して buffTarget を落とす
+    if ((fx.dmgTarget || fx.destroyTarget) && fx.buffTarget) delete fx.buffTarget;
   }
   return Object.keys(fx).length ? fx : null;
+}
+
+// 効果オブジェクトを日本語の説明文（文字列の配列）に変換する。
+// クライアントのツールチップ表示用。マイナス値は意味が反転した文にする。
+function describeFx(fx) {
+  if (!fx) return [];
+  const out = [];
+  const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
+  if (fx.dmgLeader) out.push(fx.dmgLeader > 0 ? `相手リーダーに${fx.dmgLeader}ダメージ` : `相手リーダーを${-fx.dmgLeader}回復`);
+  if (fx.healLeader) out.push(fx.healLeader > 0 ? `自分リーダーを${fx.healLeader}回復` : `自分リーダーに${-fx.healLeader}ダメージ`);
+  if (fx.draw) out.push(fx.draw > 0 ? `カードを${fx.draw}枚引く` : `手札を${-fx.draw}枚捨てる`);
+  if (fx.dmgAllFoe) out.push(fx.dmgAllFoe > 0 ? `相手フォロワー全体に${fx.dmgAllFoe}ダメージ` : `相手フォロワー全体を${-fx.dmgAllFoe}回復`);
+  if (fx.summon) out.push('ミニスライムを出す');
+  if (fx.dmgTarget) out.push(fx.dmgTarget > 0 ? `対象の相手フォロワーに${fx.dmgTarget}ダメージ` : `対象の相手フォロワーを${-fx.dmgTarget}回復`);
+  if (fx.destroyTarget) out.push('対象の相手フォロワーを破壊');
+  if (fx.buffTarget) out.push(`対象の自分のフォロワーを${sgn(fx.buffTarget[0])}/${sgn(fx.buffTarget[1])}`);
+  return out;
+}
+
+// カード定義全体の効果説明（ツールチップ用）。守護・疾走も含む。
+function describeCard(def) {
+  if (!def) return [];
+  const out = [];
+  if (def.type === 'follower') {
+    if (def.ward) out.push('守護：相手はこのフォロワーを攻撃しなければならない');
+    if (def.rush) out.push('疾走：出したターンから攻撃できる');
+    for (const t of describeFx(def.fanfare)) out.push(`ファンファーレ：${t}`);
+    for (const t of describeFx(def.lastwords)) out.push(`ラストワード：${t}`);
+  } else {
+    out.push(...describeFx(def.fx));
+  }
+  return out;
 }
 
 // 絵文字を書記素（見た目1文字）単位で先頭1つだけ取り出す。
@@ -286,6 +330,7 @@ function newGame(name1, loadout1) {
     loadouts: [lo1, null], // 再戦時に同じ持ち込みで作り直すために保持
     players: [makePlayer(name1 || 'プレイヤー1', lo1)],
     turn: 0,
+    firstPlayer: null, // 対戦開始時にランダムで決まる（0 or 1）
     turnCount: 0,
     winner: null,
     lastPlay: null, // { who, name, text }
@@ -300,14 +345,18 @@ function addLog(g, text, mark) {
   if (g.log.length > 60) g.log.shift();
 }
 
-function startGame(g, name2, loadout2) {
+// firstPlayer を明示（0/1）するとその席が先攻。省略時はランダムに決める。
+function startGame(g, name2, loadout2, firstPlayer) {
   const lo2 = asLoadout(loadout2);
   g.loadouts[1] = lo2;
   const p2 = makePlayer(name2 || 'プレイヤー2', lo2);
   g.players.push(p2);
   drawCards(g, p2, START_HAND, true);
   g.phase = 'playing';
+  g.firstPlayer = (firstPlayer === 0 || firstPlayer === 1) ? firstPlayer : (Math.random() < 0.5 ? 0 : 1);
+  g.turn = g.firstPlayer;
   addLog(g, `バトル開始！ ${g.players[0].name} vs ${p2.name}`, true);
+  addLog(g, `${g.players[g.firstPlayer].name} が先攻、${g.players[1 - g.firstPlayer].name} が後攻`, true);
   startTurn(g, true);
 }
 
@@ -357,15 +406,32 @@ function resolveFx(g, pi, fx) {
   const me = g.players[pi];
   const foe = g.players[1 - pi];
   const parts = [];
-  if (fx.dmgLeader) { foe.hp -= fx.dmgLeader; parts.push(`${foe.name} に ${fx.dmgLeader} ダメージ`); }
+  if (fx.dmgLeader) {
+    if (fx.dmgLeader > 0) { foe.hp -= fx.dmgLeader; parts.push(`${foe.name} に ${fx.dmgLeader} ダメージ`); }
+    else { // マイナスは相手リーダーの回復（最大HPを超えない）
+      const before = foe.hp;
+      foe.hp = Math.min(foe.maxhp, foe.hp - fx.dmgLeader);
+      parts.push(`${foe.name} のHP ${foe.hp - before} 回復`);
+    }
+  }
   if (fx.healLeader) {
-    const before = me.hp;
-    me.hp = Math.min(me.maxhp, me.hp + fx.healLeader);
-    parts.push(`HP ${me.hp - before} 回復`);
+    if (fx.healLeader > 0) {
+      const before = me.hp;
+      me.hp = Math.min(me.maxhp, me.hp + fx.healLeader);
+      parts.push(`HP ${me.hp - before} 回復`);
+    } else { // マイナスは自分リーダーへのダメージ
+      me.hp += fx.healLeader;
+      parts.push(`自分リーダーに ${-fx.healLeader} ダメージ`);
+    }
   }
   if (fx.dmgAllFoe) {
-    for (const f of foe.field) f.hp -= fx.dmgAllFoe;
-    if (foe.field.length) parts.push(`相手フォロワー全体に ${fx.dmgAllFoe} ダメージ`);
+    if (fx.dmgAllFoe > 0) {
+      for (const f of foe.field) f.hp -= fx.dmgAllFoe;
+      if (foe.field.length) parts.push(`相手フォロワー全体に ${fx.dmgAllFoe} ダメージ`);
+    } else { // マイナスは相手フォロワー全体の回復（最大体力を超えない）
+      for (const f of foe.field) f.hp = Math.min(f.maxHp, f.hp - fx.dmgAllFoe);
+      if (foe.field.length) parts.push(`相手フォロワー全体を ${-fx.dmgAllFoe} 回復`);
+    }
   }
   if (fx.summon) {
     if (me.field.length < FIELD_LIMIT) {
@@ -376,7 +442,17 @@ function resolveFx(g, pi, fx) {
       }
     }
   }
-  if (fx.draw) { drawCards(g, me, fx.draw, false); parts.push(`${fx.draw}枚ドロー`); }
+  if (fx.draw) {
+    if (fx.draw > 0) { drawCards(g, me, fx.draw, false); parts.push(`${fx.draw}枚ドロー`); }
+    else { // マイナスは手札をランダムに捨てる
+      const n = Math.min(-fx.draw, me.hand.length);
+      for (let i = 0; i < n; i++) {
+        const idx = Math.floor(Math.random() * me.hand.length);
+        me.discard.push(me.hand.splice(idx, 1)[0]);
+      }
+      if (n) parts.push(`手札を ${n} 枚捨てた`);
+    }
+  }
   return parts;
 }
 
@@ -451,13 +527,23 @@ function playCard(g, pi, handIndex, target) {
     g.lastPlay = { who: me.name, name: def.name, text: def.text };
     const parts = [];
     const targetDef = targetF ? (target.side === 'foe' ? foe : me).cards[targetF.defId] : null;
-    if (def.fx.dmgTarget) { targetF.hp -= def.fx.dmgTarget; parts.push(`${targetDef.name} に ${def.fx.dmgTarget} ダメージ`); }
+    if (def.fx.dmgTarget) {
+      if (def.fx.dmgTarget > 0) { targetF.hp -= def.fx.dmgTarget; parts.push(`${targetDef.name} に ${def.fx.dmgTarget} ダメージ`); }
+      else { // マイナスは対象の回復（最大体力を超えない）
+        const before = targetF.hp;
+        targetF.hp = Math.min(targetF.maxHp, targetF.hp - def.fx.dmgTarget);
+        parts.push(`${targetDef.name} の体力 ${targetF.hp - before} 回復`);
+      }
+    }
     if (def.fx.destroyTarget) { targetF.hp = 0; parts.push(`${targetDef.name} を破壊`); }
     if (def.fx.buffTarget) {
-      targetF.atk += def.fx.buffTarget[0];
-      targetF.hp += def.fx.buffTarget[1];
-      targetF.maxHp += def.fx.buffTarget[1];
-      parts.push(`${targetDef.name} を +${def.fx.buffTarget[0]}/+${def.fx.buffTarget[1]}`);
+      const [ba, bh] = def.fx.buffTarget;
+      targetF.atk = Math.max(0, targetF.atk + ba); // 攻撃力は0未満にならない
+      targetF.maxHp = Math.max(1, targetF.maxHp + bh);
+      targetF.hp += bh;
+      if (targetF.hp > targetF.maxHp) targetF.hp = targetF.maxHp;
+      const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
+      parts.push(`${targetDef.name} を ${sgn(ba)}/${sgn(bh)}`);
     }
     parts.push(...resolveFx(g, pi, def.fx));
     addLog(g, `${me.name} の「${def.name}」： ${parts.join('、') || def.text}`);
@@ -552,6 +638,7 @@ function followerView(f, cards) {
     ward: !!def.ward, rush: !!def.rush,
     sick: f.sick, canAttack: !f.sick && !f.attacked,
     text: def.text,
+    fxText: describeCard(def),
   };
 }
 
@@ -570,6 +657,7 @@ function viewFor(g, pi) {
   return {
     phase: g.phase,
     turn: g.turn,
+    firstPlayer: g.firstPlayer != null ? g.firstPlayer : null,
     turnNumber: Math.ceil(Math.max(1, g.turnCount) / 2),
     youAre: pi,
     isMyTurn: g.phase === 'playing' && g.turn === pi,
@@ -587,6 +675,7 @@ function viewFor(g, pi) {
           atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush,
           needsTarget: def.needsTarget || null,
           text: def.text,
+          fxText: describeCard(def),
         };
       }),
     } : null,
@@ -599,7 +688,7 @@ function viewFor(g, pi) {
 module.exports = {
   CARDS, DECK_LIST, DECK_SIZE, MAX_COPIES, TOKEN_ID,
   newGame, startGame, playCard, attack, endTurn, surrender, restart, viewFor,
-  resolveLoadout, sanitizeCardSet, sanitizeCard, validateDeck,
+  resolveLoadout, sanitizeCardSet, sanitizeCard, validateDeck, describeFx, describeCard,
   // テスト用に内部関数も公開
   _internal: { makePlayer, makeCard, drawCards, startTurn, checkEnd, resolveDeaths, resolveFx, isStandardLoadout },
 };

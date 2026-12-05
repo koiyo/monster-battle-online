@@ -103,6 +103,11 @@
   .ed-grid .wide{grid-column:1 / -1;}
   .ed-grid .chk{display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--text); padding-top:14px;}
   .ed-grid .chk input{width:18px; height:18px;}
+  .fx-slot{border-top:1px dashed var(--line); padding-top:8px;}
+  .fx-slot-label{display:block; font-size:.72rem; color:var(--muted); margin-bottom:4px;}
+  .fx-row{display:flex; gap:6px; align-items:center; margin-bottom:6px;}
+  .fx-row select{flex:1 1 auto; min-width:0; padding:7px 8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:.9rem;}
+  .fx-row input[type="number"]{width:76px; padding:7px 8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:.9rem;}
   #editor-io{width:100%; margin-top:10px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:.75rem;}
   .deck-msg-bad{color:var(--bad); font-weight:700;}
   .deck-msg-ok{color:var(--good); font-weight:700;}
@@ -116,6 +121,8 @@
   .overlay .btnrow{display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:14px;}
   .rules-text{text-align:left; font-size:.85rem; line-height:1.7;}
   .toast{position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:#10121c; border:1px solid var(--accent); color:var(--text); padding:10px 18px; border-radius:10px; font-size:.9rem; font-weight:700; z-index:99; box-shadow:0 4px 18px rgba(0,0,0,.5);}
+  /* ===== カード効果ツールチップ（ホバー／長押し） ===== */
+  #tooltip{position:fixed; z-index:80; max-width:260px; background:#10121c; border:1px solid var(--accent); border-radius:10px; padding:9px 11px; font-size:.78rem; line-height:1.55; color:var(--text); white-space:pre-line; box-shadow:0 4px 18px rgba(0,0,0,.55); pointer-events:none;}
 </style>
 </head>
 <body>
@@ -173,7 +180,7 @@
   <section id="screen-editor" class="hidden">
     <div style="margin-bottom:10px;"><button type="button" class="btn small" id="btn-editor-back">← モード選択に戻る</button></div>
     <h1 style="font-size:1.3rem;">🛠️ カード編集・デッキ</h1>
-    <p class="note">カードの名前・アイコン・コスト・能力と効果を編集し、30枚ちょうどのデッキを組んで保存できます（同じカードは最大3枚まで）。「＋ フォロワーを作成」「＋ スペルを作成」でカードの種類自体を増やすこともできます（最大64種まで）。各カードの「複製」「削除」も使えます。保存したデッキは、CPU対戦ではあなた専用に、オンライン対戦では各自の持ち込みとして使われます。編集していない場合は標準カード・標準デッキで遊べます。</p>
+    <p class="note">カードの名前・アイコン・コスト・能力と効果を編集し、30枚ちょうどのデッキを組んで保存できます（同じカードは最大3枚まで）。効果は1か所に最大4つまで付けられ、数値にはマイナスも使えます（マイナスは回復↔ダメージなど意味が反転します）。「＋ フォロワーを作成」「＋ スペルを作成」でカードの種類自体を増やすこともできます（最大64種まで）。各カードの「複製」「削除」も使えます。保存したデッキは、CPU対戦ではあなた専用に、オンライン対戦では各自の持ち込みとして使われます。編集していない場合は標準カード・標準デッキで遊べます。</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
       <button type="button" class="btn primary" id="btn-add-follower">＋ フォロワーを作成</button>
       <button type="button" class="btn primary" id="btn-add-spell">＋ スペルを作成</button>
@@ -214,7 +221,7 @@
       <div class="midbar">
         <span class="t-num" id="turn-num">ターン 1</span>
         <span class="lastplay" id="lastplay"></span>
-        <span class="t-who" id="turn-who">—</span>
+        <span class="t-who"><span id="first-tag"></span> <span id="turn-who">—</span></span>
       </div>
       <div class="field-row" id="my-field"></div>
       <div class="fighter" id="panel-me">
@@ -287,6 +294,8 @@
     <h2>ルール</h2>
     <div class="rules-text">
       <p>・相手リーダーのHP（20）を0にしたら勝ち。</p>
+      <p>・先攻・後攻は対戦開始時にランダムで決まります。</p>
+      <p>・カードにカーソルを合わせる（スマホでは長押し）と、そのカードの効果を全部読めます。</p>
       <p>・ターン開始時にエネルギーの最大値が+1（上限10）＆全回復し、カードを1枚引く（先攻の1ターン目だけ引かない）。手札は最大9枚、デッキは30枚。</p>
       <p>・フォロワー（モンスター）はコストを払って場に出す。場には最大5体まで。出してすぐのターンは攻撃できない（<b>召喚酔い</b>）。ただし<b>疾走</b>持ちはすぐ攻撃できる。</p>
       <p>・自分のターンに、フォロワーは1回ずつ攻撃できる。相手フォロワーを攻撃すると、お互いの攻撃力分を同時に受け合う。</p>
@@ -300,6 +309,7 @@
 </div>
 
 <div class="toast hidden" id="toast"></div>
+<div id="tooltip" class="hidden"></div>
 
 <script>
 // ===== ローカルエンジン（CPU対戦用）: サーバー側 game.js と同じルールの移植 =====
@@ -344,17 +354,49 @@ function clampIntL(v, min, max, fb) { const n = parseInt(v, 10); if (Number.isNa
 function sanitizeFxL(raw, kind) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const fx = {};
-  const dmgLeader = clampIntL(raw.dmgLeader, 0, 10, 0); if (dmgLeader) fx.dmgLeader = dmgLeader;
-  const healLeader = clampIntL(raw.healLeader, 0, 10, 0); if (healLeader) fx.healLeader = healLeader;
-  const draw = clampIntL(raw.draw, 0, 3, 0); if (draw) fx.draw = draw;
-  const dmgAllFoe = clampIntL(raw.dmgAllFoe, 0, 10, 0); if (dmgAllFoe) fx.dmgAllFoe = dmgAllFoe;
+  const dmgLeader = clampIntL(raw.dmgLeader, -10, 10, 0); if (dmgLeader) fx.dmgLeader = dmgLeader;
+  const healLeader = clampIntL(raw.healLeader, -10, 10, 0); if (healLeader) fx.healLeader = healLeader;
+  const draw = clampIntL(raw.draw, -3, 3, 0); if (draw) fx.draw = draw;
+  const dmgAllFoe = clampIntL(raw.dmgAllFoe, -10, 10, 0); if (dmgAllFoe) fx.dmgAllFoe = dmgAllFoe;
   if (raw.summon === L_TOKEN) fx.summon = L_TOKEN;
   if (kind === 'spell') {
-    const dmgTarget = clampIntL(raw.dmgTarget, 0, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
+    const dmgTarget = clampIntL(raw.dmgTarget, -15, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
     if (raw.destroyTarget === true) fx.destroyTarget = true;
-    if (Array.isArray(raw.buffTarget)) fx.buffTarget = [clampIntL(raw.buffTarget[0], 0, 10, 0), clampIntL(raw.buffTarget[1], 0, 10, 0)];
+    if (Array.isArray(raw.buffTarget)) {
+      const b = [clampIntL(raw.buffTarget[0], -10, 10, 0), clampIntL(raw.buffTarget[1], -10, 10, 0)];
+      if (b[0] !== 0 || b[1] !== 0) fx.buffTarget = b;
+    }
+    if ((fx.dmgTarget || fx.destroyTarget) && fx.buffTarget) delete fx.buffTarget;
   }
   return Object.keys(fx).length ? fx : null;
+}
+// 効果オブジェクトを日本語の説明文（文字列の配列）に変換する（サーバー側 game.js と同じ）
+function describeFxL(fx) {
+  if (!fx) return [];
+  const out = [];
+  const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
+  if (fx.dmgLeader) out.push(fx.dmgLeader > 0 ? `相手リーダーに${fx.dmgLeader}ダメージ` : `相手リーダーを${-fx.dmgLeader}回復`);
+  if (fx.healLeader) out.push(fx.healLeader > 0 ? `自分リーダーを${fx.healLeader}回復` : `自分リーダーに${-fx.healLeader}ダメージ`);
+  if (fx.draw) out.push(fx.draw > 0 ? `カードを${fx.draw}枚引く` : `手札を${-fx.draw}枚捨てる`);
+  if (fx.dmgAllFoe) out.push(fx.dmgAllFoe > 0 ? `相手フォロワー全体に${fx.dmgAllFoe}ダメージ` : `相手フォロワー全体を${-fx.dmgAllFoe}回復`);
+  if (fx.summon) out.push('ミニスライムを出す');
+  if (fx.dmgTarget) out.push(fx.dmgTarget > 0 ? `対象の相手フォロワーに${fx.dmgTarget}ダメージ` : `対象の相手フォロワーを${-fx.dmgTarget}回復`);
+  if (fx.destroyTarget) out.push('対象の相手フォロワーを破壊');
+  if (fx.buffTarget) out.push(`対象の自分のフォロワーを${sgn(fx.buffTarget[0])}/${sgn(fx.buffTarget[1])}`);
+  return out;
+}
+function describeCardL(def) {
+  if (!def) return [];
+  const out = [];
+  if (def.type === 'follower') {
+    if (def.ward) out.push('守護：相手はこのフォロワーを攻撃しなければならない');
+    if (def.rush) out.push('疾走：出したターンから攻撃できる');
+    for (const t of describeFxL(def.fanfare)) out.push(`ファンファーレ：${t}`);
+    for (const t of describeFxL(def.lastwords)) out.push(`ラストワード：${t}`);
+  } else {
+    out.push(...describeFxL(def.fx));
+  }
+  return out;
 }
 const graphemeSegL = (typeof Intl !== 'undefined' && Intl.Segmenter)
   ? new Intl.Segmenter('ja', { granularity: 'grapheme' }) : null;
@@ -467,18 +509,21 @@ function lMakePlayer(name, loadout) {
 }
 function LG_newGame(name1, loadout1) {
   const lo1 = asLoadoutL(loadout1);
-  const g = { phase: 'waiting', loadouts: [lo1, null], players: [lMakePlayer(name1, lo1)], turn: 0, turnCount: 0, winner: null, lastPlay: null, log: [] };
+  const g = { phase: 'waiting', loadouts: [lo1, null], players: [lMakePlayer(name1, lo1)], turn: 0, firstPlayer: null, turnCount: 0, winner: null, lastPlay: null, log: [] };
   lDraw(g, g.players[0], L_START_HAND, true);
   return g;
 }
 function lLog(g, text, mark) { g.log.push({ text, mark: !!mark }); if (g.log.length > 60) g.log.shift(); }
-function LG_startGame(g, name2, loadout2) {
+function LG_startGame(g, name2, loadout2, firstPlayer) {
   const lo2 = asLoadoutL(loadout2);
   g.loadouts[1] = lo2;
   const p2 = lMakePlayer(name2, lo2); g.players.push(p2);
   lDraw(g, p2, L_START_HAND, true);
   g.phase = 'playing';
+  g.firstPlayer = (firstPlayer === 0 || firstPlayer === 1) ? firstPlayer : (Math.random() < 0.5 ? 0 : 1);
+  g.turn = g.firstPlayer;
   lLog(g, `バトル開始！ ${g.players[0].name} vs ${p2.name}`, true);
+  lLog(g, `${g.players[g.firstPlayer].name} が先攻、${g.players[1 - g.firstPlayer].name} が後攻`, true);
   lStartTurn(g, true);
 }
 function lDraw(g, p, n, silent) {
@@ -505,16 +550,32 @@ function lStartTurn(g, isFirst) {
 }
 function lResolveFx(g, pi, fx) {
   const me = g.players[pi], foe = g.players[1 - pi], parts = [];
-  if (fx.dmgLeader) { foe.hp -= fx.dmgLeader; parts.push(`${foe.name} に ${fx.dmgLeader} ダメージ`); }
-  if (fx.healLeader) { const b = me.hp; me.hp = Math.min(me.maxhp, me.hp + fx.healLeader); parts.push(`HP ${me.hp - b} 回復`); }
-  if (fx.dmgAllFoe) { for (const f of foe.field) f.hp -= fx.dmgAllFoe; if (foe.field.length) parts.push(`相手フォロワー全体に ${fx.dmgAllFoe} ダメージ`); }
+  if (fx.dmgLeader) {
+    if (fx.dmgLeader > 0) { foe.hp -= fx.dmgLeader; parts.push(`${foe.name} に ${fx.dmgLeader} ダメージ`); }
+    else { const b = foe.hp; foe.hp = Math.min(foe.maxhp, foe.hp - fx.dmgLeader); parts.push(`${foe.name} のHP ${foe.hp - b} 回復`); }
+  }
+  if (fx.healLeader) {
+    if (fx.healLeader > 0) { const b = me.hp; me.hp = Math.min(me.maxhp, me.hp + fx.healLeader); parts.push(`HP ${me.hp - b} 回復`); }
+    else { me.hp += fx.healLeader; parts.push(`自分リーダーに ${-fx.healLeader} ダメージ`); }
+  }
+  if (fx.dmgAllFoe) {
+    if (fx.dmgAllFoe > 0) { for (const f of foe.field) f.hp -= fx.dmgAllFoe; if (foe.field.length) parts.push(`相手フォロワー全体に ${fx.dmgAllFoe} ダメージ`); }
+    else { for (const f of foe.field) f.hp = Math.min(f.maxHp, f.hp - fx.dmgAllFoe); if (foe.field.length) parts.push(`相手フォロワー全体を ${-fx.dmgAllFoe} 回復`); }
+  }
   if (fx.summon) {
     if (me.field.length < L_FIELD_LIMIT) {
       const def = me.cards[fx.summon];
       if (def) { me.field.push({ uid: lUid++, defId: fx.summon, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: true, attacked: false }); parts.push(`${def.name} を出した`); }
     }
   }
-  if (fx.draw) { lDraw(g, me, fx.draw, false); parts.push(`${fx.draw}枚ドロー`); }
+  if (fx.draw) {
+    if (fx.draw > 0) { lDraw(g, me, fx.draw, false); parts.push(`${fx.draw}枚ドロー`); }
+    else {
+      const n = Math.min(-fx.draw, me.hand.length);
+      for (let i = 0; i < n; i++) { const ix = Math.floor(Math.random() * me.hand.length); me.discard.push(me.hand.splice(ix, 1)[0]); }
+      if (n) parts.push(`手札を ${n} 枚捨てた`);
+    }
+  }
   return parts;
 }
 function lResolveDeaths(g) {
@@ -568,9 +629,20 @@ function LG_playCard(g, pi, handIndex, target) {
     g.lastPlay = { who: me.name, name: def.name, text: def.text };
     const parts = [];
     const targetDef = targetF ? (target.side === 'foe' ? foe : me).cards[targetF.defId] : null;
-    if (def.fx.dmgTarget) { targetF.hp -= def.fx.dmgTarget; parts.push(`${targetDef.name} に ${def.fx.dmgTarget} ダメージ`); }
+    if (def.fx.dmgTarget) {
+      if (def.fx.dmgTarget > 0) { targetF.hp -= def.fx.dmgTarget; parts.push(`${targetDef.name} に ${def.fx.dmgTarget} ダメージ`); }
+      else { const b = targetF.hp; targetF.hp = Math.min(targetF.maxHp, targetF.hp - def.fx.dmgTarget); parts.push(`${targetDef.name} の体力 ${targetF.hp - b} 回復`); }
+    }
     if (def.fx.destroyTarget) { targetF.hp = 0; parts.push(`${targetDef.name} を破壊`); }
-    if (def.fx.buffTarget) { targetF.atk += def.fx.buffTarget[0]; targetF.hp += def.fx.buffTarget[1]; targetF.maxHp += def.fx.buffTarget[1]; parts.push(`${targetDef.name} を +${def.fx.buffTarget[0]}/+${def.fx.buffTarget[1]}`); }
+    if (def.fx.buffTarget) {
+      const [ba, bh] = def.fx.buffTarget;
+      targetF.atk = Math.max(0, targetF.atk + ba);
+      targetF.maxHp = Math.max(1, targetF.maxHp + bh);
+      targetF.hp += bh;
+      if (targetF.hp > targetF.maxHp) targetF.hp = targetF.maxHp;
+      const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
+      parts.push(`${targetDef.name} を ${sgn(ba)}/${sgn(bh)}`);
+    }
     parts.push(...lResolveFx(g, pi, def.fx));
     lLog(g, `${me.name} の「${def.name}」： ${parts.join('、') || def.text}`);
   }
@@ -646,18 +718,18 @@ function lFollowerView(f, cards) {
   const def = cards[f.defId];
   return { uid: f.uid, defId: f.defId, name: def.name, icon: def.icon, color: def.color, cost: def.cost,
     atk: f.atk, hp: f.hp, maxHp: f.maxHp, ward: !!def.ward, rush: !!def.rush,
-    sick: f.sick, canAttack: !f.sick && !f.attacked, text: def.text };
+    sick: f.sick, canAttack: !f.sick && !f.attacked, text: def.text, fxText: describeCardL(def) };
 }
 function LG_viewFor(g, pi) {
   const me = g.players[pi], foe = g.players[1 - pi];
   const pub = (p) => p ? { name: p.name, hp: Math.max(0, p.hp), maxhp: p.maxhp, energy: p.energy, maxEnergy: p.maxEnergy,
     handCount: p.hand.length, deckCount: p.deck.length, field: p.field.map(f => lFollowerView(f, p.cards)) } : null;
-  return { phase: g.phase, turn: g.turn, turnNumber: Math.ceil(Math.max(1, g.turnCount) / 2), youAre: pi,
+  return { phase: g.phase, turn: g.turn, firstPlayer: g.firstPlayer != null ? g.firstPlayer : null, turnNumber: Math.ceil(Math.max(1, g.turnCount) / 2), youAre: pi,
     isMyTurn: g.phase === 'playing' && g.turn === pi, winner: g.winner,
     winnerName: g.winner != null ? g.players[g.winner].name : null, turnCount: g.turnCount,
     me: me ? { ...pub(me), customDeck: !!me.customDeck, hand: me.hand.map(c => { const def = me.cards[c.defId];
       return { uid: c.uid, defId: c.defId, type: def.type, name: def.name, icon: def.icon, color: def.color, cost: def.cost,
-        atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush, needsTarget: def.needsTarget || null, text: def.text }; }) } : null,
+        atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush, needsTarget: def.needsTarget || null, text: def.text, fxText: describeCardL(def) }; }) } : null,
     foe: pub(foe), lastPlay: g.lastPlay, log: g.log.slice(-40), foeJoined: g.players.length > 1, foeConnected: true };
 }
 </script>
@@ -743,6 +815,43 @@ function afterLocal() {
   render();
 }
 
+// ---- カード効果ツールチップ（ホバー／長押しで表示） ----
+let tipTimer = null;
+let tipSuppressClick = false;
+function tipTextFor(o) {
+  const lines = [`${o.name}（コスト${o.cost}）`];
+  if (o.type !== 'spell') lines.push(`攻撃 ${o.atk} / 体力 ${o.hp}${o.maxHp != null && o.maxHp !== o.hp ? `（最大${o.maxHp}）` : ''}`);
+  if (o.fxText && o.fxText.length) lines.push(...o.fxText);
+  if (o.text) lines.push(o.text);
+  return lines.join('\n');
+}
+function showTip(el) {
+  const text = el && el.dataset ? el.dataset.tip : '';
+  if (!text) return;
+  const tip = $('tooltip');
+  tip.textContent = text;
+  tip.classList.remove('hidden');
+  if (el.getBoundingClientRect) {
+    const r = el.getBoundingClientRect();
+    const vw = typeof window.innerWidth === 'number' ? window.innerWidth : 360;
+    tip.style.left = Math.max(6, Math.min(r.left, vw - 266)) + 'px';
+    tip.style.top = (r.bottom + 6) + 'px';
+  }
+}
+function hideTip() { const tip = $('tooltip'); if (tip) tip.classList.add('hidden'); }
+function bindTip(el) {
+  el.addEventListener('mouseenter', () => showTip(el));
+  el.addEventListener('mouseleave', hideTip);
+  el.addEventListener('touchstart', () => {
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => { showTip(el); tipSuppressClick = true; }, 450);
+  }, { passive: true });
+  el.addEventListener('touchend', () => {
+    clearTimeout(tipTimer);
+    if (tipSuppressClick) setTimeout(hideTip, 1500);
+  });
+}
+
 // ---- レンダリング ----
 function minionHtml(f, side) {
   const badges = [];
@@ -760,7 +869,7 @@ function minionHtml(f, side) {
     if (sel.kind === 'spell' && sel.needsTarget === 'foe' && side === 'foe') cls += ' targetable';
     if (sel.kind === 'spell' && sel.needsTarget === 'own' && side === 'me') cls += ' targetable';
   }
-  return `<div class="slot"><div class="${cls}" data-side="${side}" data-uid="${f.uid}" style="border-top:4px solid ${f.color};">
+  return `<div class="slot"><div class="${cls}" data-side="${side}" data-uid="${f.uid}" data-tip="${esc(tipTextFor(f))}" style="border-top:4px solid ${f.color};">
     <span class="badges">${badges.join('')}</span>
     <span class="ic">${f.icon}</span><div class="nm">${f.name}</div>
     <div class="stats"><span class="a">⚔${f.atk}</span><span class="h${f.hp < f.maxHp ? ' hurt' : ''}">❤${f.hp}</span></div>
@@ -772,6 +881,7 @@ function fieldHtml(field, side) {
 }
 function render() {
   if (!cur) return;
+  hideTip();
   const st = cur;
   // 相手
   if (st.foe) {
@@ -803,6 +913,8 @@ function render() {
   $('panel-foe').classList.toggle('turn-now', st.phase === 'playing' && !st.isMyTurn);
   // 中央
   $('turn-num').textContent = `ターン ${st.turnNumber}`;
+  $('first-tag').textContent = (st.firstPlayer != null && st.phase !== 'waiting')
+    ? `先攻：${st.firstPlayer === st.youAre ? st.me.name : (st.foe ? st.foe.name : '')}／` : '';
   $('turn-who').textContent = st.phase === 'over' ? '対戦終了' : (st.isMyTurn ? 'あなたのターン' : '相手のターン');
   $('lastplay').textContent = st.lastPlay ? `${st.lastPlay.who}：「${st.lastPlay.name}」` : '';
   // 手札
@@ -812,7 +924,7 @@ function render() {
       ? [c.ward ? '<span class="kw" style="background:var(--ward)">守護</span>' : '', c.rush ? '<span class="kw" style="background:var(--rush)">疾走</span>' : ''].join(' ')
       : '<span class="kw" style="background:#666">スペル</span>';
     const stats = c.type === 'follower' ? `<div class="st"><span class="a">⚔${c.atk}</span> <span class="h">❤${c.hp}</span> ${kw}</div>` : `<div class="st">${kw}</div>`;
-    return `<div class="card${playable ? ' playable' : ''}${!playable ? ' disabled' : ''}${sel && sel.kind === 'spell' && sel.handIndex === i ? ' selected' : ''}" data-hand="${i}" style="border-top:5px solid ${c.color};">
+    return `<div class="card${playable ? ' playable' : ''}${!playable ? ' disabled' : ''}${sel && sel.kind === 'spell' && sel.handIndex === i ? ' selected' : ''}" data-hand="${i}" data-tip="${esc(tipTextFor(c))}" style="border-top:5px solid ${c.color};">
       <span class="cost">${c.cost}</span><span class="ic">${c.icon}</span>
       <div class="nm">${c.name}</div>${stats}<div class="tx">${c.text}</div></div>`;
   }).join('');
@@ -850,12 +962,15 @@ function render() {
 function bindBattleClicks() {
   document.querySelectorAll('#hand .card').forEach(el => {
     el.onclick = () => onHandClick(parseInt(el.dataset.hand, 10));
+    bindTip(el);
   });
   document.querySelectorAll('#my-field .minion').forEach(el => {
     el.onclick = () => onMinionClick('me', parseInt(el.dataset.uid, 10));
+    bindTip(el);
   });
   document.querySelectorAll('#foe-field .minion').forEach(el => {
     el.onclick = () => onMinionClick('foe', parseInt(el.dataset.uid, 10));
+    bindTip(el);
   });
   $('panel-foe').onclick = (e) => {
     if (e.target.closest('.minion')) return;
@@ -863,6 +978,7 @@ function bindBattleClicks() {
   };
 }
 function onHandClick(i) {
+  if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
   if (!cur || !cur.isMyTurn || cur.phase !== 'playing') return;
   const c = cur.me.hand[i];
   if (!c) return;
@@ -878,6 +994,7 @@ function onHandClick(i) {
   doPlay(i, null);
 }
 function onMinionClick(side, uid) {
+  if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
   if (!cur || cur.phase !== 'playing') return;
   if (sel && sel.kind === 'attacker') {
     if (side === 'foe') { doAttack(sel.uid, { type: 'follower', uid }); return; }
@@ -983,6 +1100,7 @@ function startCpu() {
   show('screen-game');
   $('btn-leave').textContent = 'モード選択へ';
   afterLocal();
+  if (lg.phase === 'playing' && lg.turn === 1) scheduleAi(); // 先攻・後攻はランダム：CPUが先攻なら先に動く
 }
 
 // ---- オンライン ----
@@ -1048,20 +1166,88 @@ const FX_KIND_SPELL = [
   ['buffTarget', '対象の自分のフォロワーを強化（攻／体）'], ['dmgLeader', '相手リーダーにダメージ'],
   ['healLeader', '自分リーダーを回復'], ['draw', 'カードを引く'], ['dmgAllFoe', '相手フォロワー全体にダメージ'],
 ];
-function fxToUi(fx) {
-  if (!fx) return { kind: 'none', val: 0, val2: 0 };
-  if (fx.summon) return { kind: 'summon', val: 0, val2: 0 };
-  if (fx.destroyTarget) return { kind: 'destroyTarget', val: 0, val2: 0 };
-  if (fx.buffTarget) return { kind: 'buffTarget', val: fx.buffTarget[0], val2: fx.buffTarget[1] };
-  for (const k of ['dmgTarget', 'dmgLeader', 'healLeader', 'draw', 'dmgAllFoe']) if (fx[k]) return { kind: k, val: fx[k], val2: 0 };
-  return { kind: 'none', val: 0, val2: 0 };
+// 効果は複数付けられる：UIでは「効果の行（種類＋数値）」のリストとして編集する。
+const MAX_FX_ROWS = 4; // 1つの効果スロット（ファンファーレ等）に付けられる効果の上限
+const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'destroyTarget', 'buffTarget'];
+function fxToRows(fx) {
+  if (!fx) return [];
+  const rows = [];
+  for (const kind of FX_ROW_ORDER) {
+    if (kind === 'summon') { if (fx.summon) rows.push({ kind, val: 0, val2: 0 }); }
+    else if (kind === 'destroyTarget') { if (fx.destroyTarget) rows.push({ kind, val: 0, val2: 0 }); }
+    else if (kind === 'buffTarget') { if (fx.buffTarget) rows.push({ kind, val: fx.buffTarget[0], val2: fx.buffTarget[1] }); }
+    else if (fx[kind]) rows.push({ kind, val: fx[kind], val2: 0 });
+  }
+  return rows;
 }
-function uiToFx(kind, val, val2) {
-  if (!kind || kind === 'none') return undefined;
-  if (kind === 'summon') return { summon: L_TOKEN };
-  if (kind === 'destroyTarget') return { destroyTarget: true };
-  if (kind === 'buffTarget') return { buffTarget: [parseInt(val, 10) || 0, parseInt(val2, 10) || 0] };
-  const o = {}; o[kind] = parseInt(val, 10) || 0; return o;
+function rowsToFx(rows) {
+  const fx = {};
+  for (const r of rows || []) {
+    if (!r || !r.kind || r.kind === 'none') continue;
+    if (r.kind === 'summon') fx.summon = L_TOKEN;
+    else if (r.kind === 'destroyTarget') fx.destroyTarget = true;
+    else if (r.kind === 'buffTarget') fx.buffTarget = [parseInt(r.val, 10) || 0, parseInt(r.val2, 10) || 0];
+    else fx[r.kind] = parseInt(r.val, 10) || 0;
+  }
+  return Object.keys(fx).length ? fx : undefined;
+}
+function rowsFromCards(cards) {
+  const rows = {};
+  for (const id of Object.keys(cards)) {
+    const d = cards[id];
+    rows[id] = d.type === 'follower'
+      ? { ff: fxToRows(d.fanfare), lw: fxToRows(d.lastwords), fx: [] }
+      : { ff: [], lw: [], fx: fxToRows(d.fx) };
+  }
+  return rows;
+}
+function fxSlotRows(id, slot) {
+  if (editState && editState.rows && editState.rows[id] && editState.rows[id][slot]) return editState.rows[id][slot];
+  const d = editState && editState.cards[id];
+  if (!d) return [];
+  if (slot === 'ff') return fxToRows(d.fanfare);
+  if (slot === 'lw') return fxToRows(d.lastwords);
+  return fxToRows(d.fx);
+}
+function fxRowsHtml(id, slot, label, kinds) {
+  const rows = fxSlotRows(id, slot);
+  const rowHtml = rows.map((r, i) => `<div class="fx-row">
+      <select id="edf-${esc(id)}-${slot}-${i}-kind">${optionsHtml(kinds, r.kind)}</select>
+      <input type="number" id="edf-${esc(id)}-${slot}-${i}-val" value="${r.val}" min="-15" max="15" title="数値（マイナスも可）">
+      ${slot === 'fx' ? `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val2" value="${r.val2}" min="-10" max="10" title="強化・弱体化の体力分（強化のときだけ）">` : ''}
+      <button type="button" class="btn small" data-delfx="${esc(id)}" data-slot="${slot}" data-idx="${i}" title="この効果を外す">×</button>
+    </div>`).join('');
+  const addBtn = rows.length < MAX_FX_ROWS
+    ? `<button type="button" class="btn small" data-addfx="${esc(id)}" data-slot="${slot}">＋ 効果を追加</button>` : '';
+  return `<div class="wide fx-slot"><span class="fx-slot-label">${label}</span><div id="edfx-${esc(id)}-${slot}">${rowHtml}</div>${addBtn}</div>`;
+}
+function addFxRow(id, slot) {
+  if (!editState || !editState.cards[id]) return false;
+  syncEditorInputs();
+  if (!editState.cards[id]) return false;
+  const rows = fxSlotRows(id, slot).slice();
+  if (rows.length >= MAX_FX_ROWS) { setEditorStatus(`効果は1か所につき最大${MAX_FX_ROWS}つまでです。`); return false; }
+  const kinds = editState.cards[id].type === 'follower' ? FX_KIND_FOLLOWER : FX_KIND_SPELL;
+  const firstKind = kinds.find(([v]) => v !== 'none');
+  rows.push({ kind: firstKind ? firstKind[0] : 'dmgLeader', val: 1, val2: 0 });
+  if (!editState.rows) editState.rows = {};
+  if (!editState.rows[id]) editState.rows[id] = { ff: [], lw: [], fx: [] };
+  editState.rows[id][slot] = rows;
+  renderEditor();
+  return true;
+}
+function removeFxRow(id, slot, idx) {
+  if (!editState || !editState.cards[id]) return false;
+  syncEditorInputs();
+  if (!editState.cards[id]) return false;
+  const rows = fxSlotRows(id, slot).slice();
+  if (idx < 0 || idx >= rows.length) return false;
+  rows.splice(idx, 1);
+  if (!editState.rows) editState.rows = {};
+  if (!editState.rows[id]) editState.rows[id] = { ff: [], lw: [], fx: [] };
+  editState.rows[id][slot] = rows;
+  renderEditor();
+  return true;
 }
 function standardCardsCopy() {
   const c = JSON.parse(JSON.stringify(LCARDS));
@@ -1100,7 +1286,7 @@ function editorInit() {
   }
   if (!cards) { cards = standardCardsCopy(); counts = standardDeckCounts(); }
   for (const id of Object.keys(cards)) if (counts[id] == null) counts[id] = 0;
-  editState = { cards, counts };
+  editState = { cards, counts, rows: rowsFromCards(cards) };
   renderEditor();
   setEditorStatus(raw ? '保存済みの編集内容を読み込みました。' : '標準カード・標準デッキから編集を始められます。');
 }
@@ -1126,22 +1312,15 @@ function renderEditor() {
       <label class="wide">説明文<input type="text" id="edf-${esc(id)}-text" value="${esc(d.text)}" maxlength="80"></label>`;
     let extra = '';
     if (d.type === 'follower') {
-      const ff = fxToUi(d.fanfare), lw = fxToUi(d.lastwords);
       extra = `
       <label>攻撃力（0〜15）<input type="number" id="edf-${esc(id)}-atk" value="${d.atk}" min="0" max="15"></label>
       <label>体力（1〜20）<input type="number" id="edf-${esc(id)}-hp" value="${d.hp}" min="1" max="20"></label>
       <label class="chk"><input type="checkbox" id="edf-${esc(id)}-ward"${d.ward ? ' checked' : ''}> 守護</label>
       <label class="chk"><input type="checkbox" id="edf-${esc(id)}-rush"${d.rush ? ' checked' : ''}> 疾走</label>
-      <label>ファンファーレ（出たとき）<select id="edf-${esc(id)}-ffkind">${optionsHtml(FX_KIND_FOLLOWER, ff.kind)}</select></label>
-      <label>ファンファーレ数値<input type="number" id="edf-${esc(id)}-ffval" value="${ff.val}" min="0" max="15"></label>
-      <label>ラストワード（倒れたとき）<select id="edf-${esc(id)}-lwkind">${optionsHtml(FX_KIND_FOLLOWER, lw.kind)}</select></label>
-      <label>ラストワード数値<input type="number" id="edf-${esc(id)}-lwval" value="${lw.val}" min="0" max="15"></label>`;
+      ${fxRowsHtml(id, 'ff', 'ファンファーレ（出たとき）― 効果は複数付けられます。数値はマイナスも可（意味が反転します）', FX_KIND_FOLLOWER)}
+      ${fxRowsHtml(id, 'lw', 'ラストワード（倒れたとき）― 効果は複数付けられます。数値はマイナスも可', FX_KIND_FOLLOWER)}`;
     } else {
-      const fx = fxToUi(d.fx);
-      extra = `
-      <label>効果の種類<select id="edf-${esc(id)}-fxkind">${optionsHtml(FX_KIND_SPELL, fx.kind)}</select></label>
-      <label>効果の数値<input type="number" id="edf-${esc(id)}-fxval" value="${fx.val}" min="0" max="15"></label>
-      <label>強化の体力分（強化のときだけ）<input type="number" id="edf-${esc(id)}-fxval2" value="${fx.val2}" min="0" max="10"></label>`;
+      extra = fxRowsHtml(id, 'fx', '効果 ― 複数付けられます。数値はマイナスも可（ダメージ↔回復など意味が反転）。2つ目の数値は「強化・弱体化」の体力分です', FX_KIND_SPELL);
     }
     const actions = `<div style="display:flex; gap:8px; margin-top:10px;">
       <button type="button" class="btn small" data-dup="${esc(id)}">複製</button>
@@ -1156,18 +1335,35 @@ function renderEditor() {
 }
 function readEditorCards() {
   const cards = {};
+  if (!editState.rows) editState.rows = {};
   for (const id of editorOrder()) {
     const base = editState.cards[id];
     const v = (suffix) => { const el = document.getElementById(`edf-${id}-${suffix}`); return el ? el.value : ''; };
     const chk = (suffix) => { const el = document.getElementById(`edf-${id}-${suffix}`); return !!(el && el.checked); };
+    const readRows = (slot) => {
+      const n = fxSlotRows(id, slot).length;
+      const rows = [];
+      for (let i = 0; i < n; i++) {
+        rows.push({
+          kind: v(`${slot}-${i}-kind`),
+          val: v(`${slot}-${i}-val`),
+          val2: v(`${slot}-${i}-val2`),
+        });
+      }
+      return rows;
+    };
     const def = { type: base.type, name: v('name'), icon: v('icon'), color: v('color'), cost: v('cost'), text: v('text') };
+    if (!editState.rows[id]) editState.rows[id] = { ff: [], lw: [], fx: [] };
     if (base.type === 'follower') {
       def.atk = v('atk'); def.hp = v('hp');
       def.ward = chk('ward'); def.rush = chk('rush');
-      const ff = uiToFx(v('ffkind'), v('ffval'), 0); if (ff) def.fanfare = ff;
-      const lw = uiToFx(v('lwkind'), v('lwval'), 0); if (lw) def.lastwords = lw;
+      editState.rows[id].ff = readRows('ff');
+      editState.rows[id].lw = readRows('lw');
+      const ff = rowsToFx(editState.rows[id].ff); if (ff) def.fanfare = ff;
+      const lw = rowsToFx(editState.rows[id].lw); if (lw) def.lastwords = lw;
     } else {
-      def.fx = uiToFx(v('fxkind'), v('fxval'), v('fxval2')) || {};
+      editState.rows[id].fx = readRows('fx');
+      def.fx = rowsToFx(editState.rows[id].fx) || {};
     }
     cards[id] = def;
   }
@@ -1214,6 +1410,8 @@ function createCard(type) {
   } else {
     editState.cards[id] = { type: 'follower', name: '新しいフォロワー', icon: '🐾', color: '#5b8a72', cost: 2, atk: 2, hp: 2, text: '' };
   }
+  if (!editState.rows) editState.rows = {};
+  editState.rows[id] = rowsFromCards({ [id]: editState.cards[id] })[id];
   editState.counts[id] = 0;
   renderEditor();
   setEditorStatus(`「${editState.cards[id].name}」を作成しました。名前・能力を編集し、デッキに加えてから保存してください（いまはデッキ0枚）。`);
@@ -1232,6 +1430,8 @@ function duplicateCard(id) {
   const copy = JSON.parse(JSON.stringify(src));
   copy.name = `${src.name} のコピー`.slice(0, 24);
   editState.cards[nid] = copy;
+  if (!editState.rows) editState.rows = {};
+  editState.rows[nid] = rowsFromCards({ [nid]: copy })[nid];
   editState.counts[nid] = 0;
   renderEditor();
   setEditorStatus(`「${src.name}」を複製して「${copy.name}」を作りました（デッキには0枚）。`);
@@ -1245,6 +1445,7 @@ function deleteCard(id) {
   const inDeck = editState.counts[id] || 0;
   delete editState.cards[id];
   delete editState.counts[id];
+  if (editState.rows) delete editState.rows[id];
   renderEditor();
   setEditorStatus(inDeck > 0
     ? `「${nm}」を削除しました。デッキからも${inDeck}枚外れたので、合計30枚に調整してから保存してください。`
@@ -1295,7 +1496,8 @@ function saveEditor() {
 }
 function resetEditor() {
   try { localStorage.removeItem(CUSTOM_KEY); } catch (e) {}
-  editState = { cards: standardCardsCopy(), counts: standardDeckCounts() };
+  const cards = standardCardsCopy();
+  editState = { cards, counts: standardDeckCounts(), rows: rowsFromCards(cards) };
   renderEditor();
   setEditorStatus('標準カード・標準デッキに戻しました（保存データも消しました）。');
   toast('標準に戻しました');
@@ -1322,7 +1524,7 @@ function importEditorData(text) {
   delete clean[L_TOKEN];
   const counts = countsFromDeck(data.deck);
   for (const id of Object.keys(clean)) if (counts[id] == null) counts[id] = 0;
-  editState = { cards: clean, counts };
+  editState = { cards: clean, counts, rows: rowsFromCards(clean) };
   renderEditor();
   setEditorStatus('読み込みました。内容を確認して「保存する」を押してください。');
   return true;
@@ -1383,7 +1585,7 @@ $('btn-rematch').onclick = () => {
   $('overlay-result').classList.add('hidden');
   resultShown = false;
   if (mode === 'online') wsSend({ type: 'restart' });
-  else { LG_restart(lg); afterLocal(); }
+  else { LG_restart(lg); afterLocal(); if (lg && lg.phase === 'playing' && lg.turn === 1) scheduleAi(); }
 };
 $('btn-back-mode').onclick = () => {
   $('overlay-result').classList.add('hidden');
@@ -1409,6 +1611,8 @@ $('editor-file').addEventListener('change', (e) => {
 });
 $('editor-list').addEventListener('click', (e) => {
   if (!editState || !e.target || !e.target.dataset) return;
+  if (e.target.dataset.addfx) { addFxRow(e.target.dataset.addfx, e.target.dataset.slot); return; }
+  if (e.target.dataset.delfx) { removeFxRow(e.target.dataset.delfx, e.target.dataset.slot, parseInt(e.target.dataset.idx, 10)); return; }
   if (e.target.dataset.dup) { duplicateCard(e.target.dataset.dup); return; }
   if (e.target.dataset.del) { deleteCard(e.target.dataset.del); return; }
   const incId = e.target.dataset.inc, decId = e.target.dataset.dec;
@@ -1437,6 +1641,8 @@ window.__MBTEST__ = {
   setDeckCount: (id, n) => { if (editState) { editState.counts[id] = n; updateDeckSummary(); } },
   deckProblems, saveEditor, importEditorData, resetEditor,
   createCard, duplicateCard, deleteCard, genCustomId,
+  addFxRow, removeFxRow, describeFxL, describeCardL,
+  getFxRows: (id, slot) => { syncEditorInputs(); return fxSlotRows(id, slot); },
 };
 </script>
 </body>

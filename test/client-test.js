@@ -1,0 +1,436 @@
+// クライアントテスト：public/index.html のスクリプトを軽量DOMスタブ上で実行し、
+// 実際のサーバーと WebSocket 接続して画面遷移・表示を検証する。
+// 実行: npm run test:client
+// 検証内容:
+// - 改修1: ルーム作成直後に待機画面（大きなルームコード）が出て、相手参加で閉じる
+// - 改修2: オンラインでは相手名の横に「CPU」が出ない（「相手」）、CPU対戦では「CPU」が出る
+// - 改修3: 編集画面のデッキ検証（30枚・同名3枚）と保存、オンラインへのカスタム持ち込み、
+//          不正な保存データでのフォールバック通知
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { spawn } = require('child_process');
+const RealWebSocket = require('ws');
+
+let failures = 0;
+let passes = 0;
+function check(label, cond, extra = '') {
+  console.log(`${cond ? '✅' : '❌'} ${label}${extra ? ' — ' + extra : ''}`);
+  if (cond) passes++; else failures++;
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+async function until(fn, timeout = 8000, label = '条件') {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try { if (fn()) return true; } catch (e) { /* 継続 */ }
+    await sleep(60);
+  }
+  throw new Error(`timeout: ${label}`);
+}
+
+/* ================= 軽量DOMスタブ ================= */
+const PARENT = { scrollTop: 0, scrollHeight: 0 };
+function camel(s) { return s.replace(/-([a-z])/g, (_, c) => c.toUpperCase()); }
+function parseAttrs(attrStr) {
+  const attrs = {};
+  const re = /([\w-]+)(?:="([^"]*)")?/g;
+  let m;
+  while ((m = re.exec(attrStr))) attrs[m[1]] = m[2] === undefined ? '' : m[2];
+  return attrs;
+}
+class El {
+  constructor(tag, doc) {
+    this.tagName = (tag || 'div').toUpperCase();
+    this._doc = doc || null;
+    this.id = '';
+    this._classes = new Set();
+    this.style = {};
+    this.dataset = {};
+    this.children = [];
+    this.value = '';
+    this.checked = false;
+    this.disabled = false;
+    this._text = '';
+    this._html = '';
+    this.onclick = null;
+    this._listeners = {};
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this.parentElement = PARENT;
+  }
+  get classList() {
+    const s = this._classes;
+    return {
+      add: (...cs) => cs.forEach(c => s.add(c)),
+      remove: (...cs) => cs.forEach(c => s.delete(c)),
+      toggle: (c, force) => { const on = force === undefined ? !s.has(c) : !!force; if (on) s.add(c); else s.delete(c); return on; },
+      contains: (c) => s.has(c),
+    };
+  }
+  set textContent(v) { this._text = String(v); }
+  get textContent() { return this._text; }
+  set innerHTML(v) { this._html = String(v); this.children = parseChildren(this._html, this._doc); }
+  get innerHTML() { return this._html; }
+  addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); }
+  removeEventListener() {}
+  click() { if (this.onclick) this.onclick({ target: this }); }
+  closest() { return null; }
+}
+function parseChildren(htmlStr, doc) {
+  const out = [];
+  const re = /<(\/?)(\w+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  let m;
+  const selectStack = [];
+  while ((m = re.exec(htmlStr))) {
+    const closing = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    if (closing) { if (tag === 'select') selectStack.pop(); continue; }
+    const attrs = parseAttrs(m[3] || '');
+    if (tag === 'option') {
+      const sel = selectStack[selectStack.length - 1];
+      if (sel) {
+        if (!sel._optSeen) { sel._optSeen = true; sel.value = attrs.value || ''; }
+        if ('selected' in attrs) sel.value = attrs.value || '';
+      }
+      continue;
+    }
+    const el = new El(tag, doc);
+    if (attrs.id) { el.id = attrs.id; if (doc) doc.register(el); }
+    if (attrs.class) attrs.class.split(/\s+/).forEach(c => c && el._classes.add(c));
+    for (const k of Object.keys(attrs)) if (k.startsWith('data-')) el.dataset[camel(k.slice(5))] = attrs[k];
+    if ('value' in attrs) el.value = attrs.value;
+    if ('checked' in attrs) el.checked = true;
+    out.push(el);
+    if (tag === 'select') selectStack.push(el);
+  }
+  return out;
+}
+class Doc {
+  constructor() { this.byIdMap = new Map(); }
+  register(el) { if (el.id) this.byIdMap.set(el.id, el); }
+  getElementById(id) {
+    let el = this.byIdMap.get(id);
+    if (!el) { el = new El('div', this); el.id = id; this.byIdMap.set(id, el); }
+    return el;
+  }
+  querySelectorAll(sel) {
+    const parts = sel.trim().split(/\s+/);
+    if (parts.length === 2 && parts[0].startsWith('#')) {
+      const container = this.byIdMap.get(parts[0].slice(1));
+      if (!container) return [];
+      const want = parts[1];
+      return container.children.filter(ch => want.startsWith('.')
+        ? ch._classes.has(want.slice(1))
+        : ch.tagName === want.toUpperCase());
+    }
+    return [];
+  }
+  createElement(tag) { return new El(tag, this); }
+}
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+const scriptText = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n;\n');
+
+function seedStatic(doc) {
+  // 静的HTMLの id 付き要素を、初期クラス・値つきで登録する
+  const re = /<(\w+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const attrs = parseAttrs(m[2] || '');
+    if (!attrs.id) continue;
+    if (doc.byIdMap.has(attrs.id)) continue;
+    const el = new El(m[1], doc);
+    el.id = attrs.id;
+    if (attrs.class) attrs.class.split(/\s+/).forEach(c => c && el._classes.add(c));
+    if ('value' in attrs) el.value = attrs.value;
+    doc.register(el);
+  }
+}
+function makeLocalStorage() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k),
+  };
+}
+class WSShim {
+  constructor(url) {
+    this.readyState = 0;
+    this._ws = new RealWebSocket(url);
+    this._ws.on('open', () => { this.readyState = 1; if (this.onopen) this.onopen(); });
+    this._ws.on('message', (d) => { if (this.onmessage) this.onmessage({ data: d.toString() }); });
+    this._ws.on('close', () => { this.readyState = 3; if (this.onclose) this.onclose(); });
+    this._ws.on('error', () => { if (this.onerror) this.onerror(new Error('ws error')); });
+  }
+  send(s) { this._ws.send(s); }
+  close() { try { this._ws.close(); } catch (e) {} }
+}
+function loadPage(port, storage) {
+  const doc = new Doc();
+  seedStatic(doc);
+  const sandbox = {
+    document: doc,
+    localStorage: storage || makeLocalStorage(),
+    WebSocket: WSShim,
+    navigator: {},
+    location: { protocol: 'http:', host: `localhost:${port}` },
+    console, setTimeout, clearTimeout, URL, Blob,
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(scriptText, sandbox, { filename: 'index.html.scripts.js' });
+  return { sandbox, doc, T: sandbox.__MBTEST__ };
+}
+
+/* ================= テスト本体 ================= */
+const PORT = 3469;
+(async () => {
+  const server = spawn('node', ['server.js'], { env: { ...process.env, PORT }, stdio: 'pipe', cwd: path.join(__dirname, '..') });
+  try {
+    await sleep(900);
+
+    // --- 改修1・2：待機画面と相手タグ（オンライン） ---
+    const A = loadPage(PORT);
+    A.doc.getElementById('btn-mode-online').click();
+    A.doc.getElementById('oname').value = 'そら';
+    A.doc.getElementById('btn-create-room').click();
+    await until(() => !A.doc.getElementById('overlay-wait').classList.contains('hidden'), 8000, '待機画面の表示');
+    const code = A.doc.getElementById('wait-code').textContent;
+    check('改修1：ルーム作成直後に待機画面が出て、大きなルームコードが表示される',
+      /^[A-Z0-9]{4}$/.test(code), `code=${code}`);
+    check('改修1：待機中は対戦画面の上に待機画面が重なっている（対戦画面も表示状態）',
+      !A.doc.getElementById('screen-game').classList.contains('hidden'));
+
+    const B = loadPage(PORT);
+    B.doc.getElementById('oname').value = 'ほし';
+    B.doc.getElementById('ocode').value = code;
+    B.doc.getElementById('btn-join-room').click();
+    await until(() => B.T.cur && B.T.cur.phase === 'playing', 8000, 'ゲスト側の対戦開始');
+    await until(() => A.doc.getElementById('overlay-wait').classList.contains('hidden'), 8000, '待機画面が閉じる');
+    check('改修1：相手が参加するとホストの待機画面が閉じて対戦が始まる', A.T.cur && A.T.cur.phase === 'playing');
+    check('改修2：オンラインでは相手の名前が正しく表示される', A.doc.getElementById('foe-name').textContent === 'ほし',
+      A.doc.getElementById('foe-name').textContent);
+    check('改修2：オンラインでは相手タグが「相手」で「CPU」と出ない', A.doc.getElementById('foe-tag').textContent === '相手',
+      A.doc.getElementById('foe-tag').textContent);
+    check('改修2：ゲスト側でも相手名はホスト名で、タグは「相手」',
+      B.doc.getElementById('foe-name').textContent === 'そら' && B.doc.getElementById('foe-tag').textContent === '相手');
+
+    // --- 改修2：CPU対戦では「CPU」タグが出る ---
+    const C = loadPage(PORT);
+    C.doc.getElementById('btn-mode-cpu').click();
+    check('改修2：CPU対戦では相手名・タグとも「CPU」になる',
+      C.doc.getElementById('foe-name').textContent === 'CPU' && C.doc.getElementById('foe-tag').textContent === 'CPU');
+
+    // --- 改修3：編集画面のデッキ検証と保存 ---
+    const D = loadPage(PORT);
+    D.T.openEditor();
+    check('編集：初期状態（標準デッキ）は合計30枚で問題なし',
+      D.doc.getElementById('deck-total').textContent.includes('30 / 30') && D.T.deckProblems().length === 0,
+      D.doc.getElementById('deck-total').textContent);
+    D.T.setDeckCount('slime', 2); // 合計29枚
+    check('編集：29枚では保存できない理由（30枚ちょうど）が表示される',
+      D.T.deckProblems().some(p => p.includes('30枚')) && D.doc.getElementById('deck-msg').textContent.includes('30枚'));
+    check('編集：29枚では保存が拒否され、保存データも作られない',
+      D.T.saveEditor() === false && D.T.loadSavedRaw() === null);
+    D.T.setDeckCount('slime', 4); // 合計31枚・同名4枚
+    check('編集：同名4枚は上限超過として理由が表示される',
+      D.T.deckProblems().some(p => p.includes('最大3枚')));
+    check('編集：上限超過では保存が拒否される', D.T.saveEditor() === false && D.T.loadSavedRaw() === null);
+    D.T.setDeckCount('slime', 3); // 合計30枚に戻す
+    check('編集：30枚・同名3枚以内なら保存できる',
+      D.T.saveEditor() === true && D.T.loadSavedRaw() !== null && D.T.loadSavedRaw().deck.length === 30);
+    // 読み込み（インポート）でカード名を変更 → 保存 → 反映確認
+    const importData = JSON.parse(JSON.stringify(D.T.loadSavedRaw()));
+    importData.cards.wolf.name = 'オオカミ改';
+    check('編集：JSONの読み込みができる', D.T.importEditorData(JSON.stringify(importData)) === true);
+    check('編集：読み込んだ内容を保存すると保存データに反映される',
+      D.T.saveEditor() === true && D.T.loadSavedRaw().cards.wolf.name === 'オオカミ改');
+    check('編集：保存データはカスタムとして解決される', D.T.resolveLoadoutL(D.T.loadSavedRaw()).custom === true);
+    check('編集：壊れたJSONは読み込みを拒否される', D.T.importEditorData('{broken') === false);
+    D.T.resetEditor();
+    check('編集：標準に戻すと保存データが消える', D.T.loadSavedRaw() === null);
+
+    // --- 改修3：カスタムデッキのオンライン持ち込み ---
+    const customCards = {};
+    {
+      // 標準カードを全て「改」名にし、10種×3枚のデッキを組む
+      const src = JSON.parse(JSON.stringify(D.T.resolveLoadoutL(null).cards));
+      delete src.slime_token;
+      for (const id of Object.keys(src)) { src[id].name = src[id].name + '改'; customCards[id] = src[id]; }
+    }
+    const customDeck = ['slime', 'goblin', 'wolf', 'knight', 'fairy', 'skeleton', 'assassin', 'mage', 'treant', 'unicorn']
+      .flatMap(id => [id, id, id]);
+    const storageE = makeLocalStorage();
+    storageE.setItem('mb_custom_v1', JSON.stringify({ cards: customCards, deck: customDeck }));
+    const E = loadPage(PORT, storageE);
+    E.doc.getElementById('oname').value = 'カスタム使い';
+    E.doc.getElementById('btn-create-room').click();
+    await until(() => E.T.cur && E.T.cur.me, 8000, 'カスタムホストの入室');
+    const codeE = E.doc.getElementById('wait-code').textContent;
+    check('改修3：カスタム保存済みでルーム作成すると customDeck=true になる', E.T.cur.me.customDeck === true);
+    check('改修3：自分の手札が編集後カードになっている',
+      E.T.cur.me.hand.length === 4 && E.T.cur.me.hand.every(c => c.name.endsWith('改')),
+      E.T.cur.me.hand.map(c => c.name).join(','));
+    const F = loadPage(PORT);
+    F.doc.getElementById('oname').value = '標準使い';
+    F.doc.getElementById('ocode').value = codeE;
+    F.doc.getElementById('btn-join-room').click();
+    await until(() => F.T.cur && F.T.cur.phase === 'playing', 8000, 'カスタム対戦の開始');
+    check('改修3：標準側は customDeck=false のまま対戦できる', F.T.cur.me.customDeck === false);
+    check('改修3：カスタム対戦でも相手の手札は見えない（枚数のみ）',
+      !('hand' in F.T.cur.foe) && F.T.cur.foe.handCount === E.T.cur.me.hand.length);
+    check('改修3：自分の画面ではカスタムデッキ表示が出る',
+      E.doc.getElementById('me-tag').textContent.includes('カスタムデッキ'), E.doc.getElementById('me-tag').textContent);
+
+    // --- 改修3：不正な保存データはフォールバック＋通知 ---
+    const storageG = makeLocalStorage();
+    storageG.setItem('mb_custom_v1', JSON.stringify({ cards: { wolf: { type: 'follower', name: 'x', cost: 1, atk: 1, hp: 1 } }, deck: ['wolf'] }));
+    const G = loadPage(PORT, storageG);
+    G.doc.getElementById('btn-create-room').click();
+    await until(() => G.doc.getElementById('toast').textContent.includes('標準デッキ'), 8000, 'フォールバック通知');
+    check('改修3：不正な保存データでは標準デッキにフォールバックし、本人に通知される',
+      G.doc.getElementById('toast').textContent.includes('標準デッキで対戦します'),
+      G.doc.getElementById('toast').textContent);
+    check('改修3：フォールバック後は customDeck=false', G.T.cur && G.T.cur.me.customDeck === false);
+
+    // --- カード作成：作成ボタンで種類を増やし、編集してデッキに組み込んで保存 ---
+    const H = loadPage(PORT);
+    H.T.openEditor();
+    const kinds0 = Object.keys(H.T.getEditState().cards).length;
+    H.doc.getElementById('btn-add-follower').click();
+    const stH1 = H.T.getEditState();
+    const fIds = Object.keys(stH1.cards).filter(id => id.startsWith('custom_'));
+    check('作成：フォロワー作成ボタンで新しいカードが1種増える',
+      Object.keys(stH1.cards).length === kinds0 + 1 && fIds.length === 1);
+    const nid = fIds[0];
+    check('作成：新規IDはサーバーで通る形式で、標準IDと衝突しない',
+      /^custom_[a-zA-Z0-9_-]+$/.test(nid) && nid.length <= 64 && !['slime', 'wolf', 'dragon'].includes(nid), nid);
+    check('作成：初期値はコスト2・攻撃2・体力2・効果なしのフォロワー',
+      stH1.cards[nid].type === 'follower' && stH1.cards[nid].cost === 2 && stH1.cards[nid].atk === 2 && stH1.cards[nid].hp === 2
+      && !stH1.cards[nid].fanfare && !stH1.cards[nid].lastwords && !stH1.cards[nid].ward && !stH1.cards[nid].rush);
+    check('作成：新規カードはデッキ0枚から始まる（合計30枚は崩れない）',
+      stH1.counts[nid] === 0 && H.T.deckProblems().length === 0);
+    H.doc.getElementById('btn-add-spell').click();
+    const sIds = Object.keys(H.T.getEditState().cards).filter(id => id.startsWith('custom_') && id !== nid);
+    check('作成：スペル作成ボタンでも新しいカードが増える',
+      sIds.length === 1 && H.T.getEditState().cards[sIds[0]].type === 'spell');
+    // 名前を編集 → デッキに3枚組み込む（スライム3枚と入れ替え）→ 保存
+    H.doc.getElementById(`edf-${nid}-name`).value = 'テストモンスター';
+    H.T.setDeckCount(nid, 3);
+    H.T.setDeckCount('slime', 0);
+    check('作成：作成したカードをデッキに入れて保存できる',
+      H.T.saveEditor() === true && !!H.T.loadSavedRaw().cards[nid]);
+    check('作成：保存時にフォームで編集した名前が反映される',
+      H.T.loadSavedRaw().cards[nid].name === 'テストモンスター', H.T.loadSavedRaw().cards[nid].name);
+    check('作成：保存デッキに作成カードが3枚入っている',
+      H.T.loadSavedRaw().deck.filter(x => x === nid).length === 3);
+    check('作成：保存データはクライアント側サニタイズを通る（カードが残る）',
+      !!H.T.sanitizeCardSetL(H.T.loadSavedRaw().cards)[nid]);
+
+    // --- 複製・削除 ---
+    const I2 = loadPage(PORT);
+    I2.T.openEditor();
+    const dupId = I2.T.duplicateCard('wolf');
+    check('複製：複製すると新しいIDのカードが増える',
+      !!dupId && dupId !== 'wolf' && !!I2.T.getEditState().cards[dupId], dupId || '');
+    check('複製：名前は「○○ のコピー」になり、能力は元のまま',
+      I2.T.getEditState().cards[dupId].name === 'オオカミ のコピー' && I2.T.getEditState().cards[dupId].atk === 3
+      && I2.T.getEditState().cards[dupId].cost === 2);
+    check('複製：複製したカードはデッキ0枚から始まる', I2.T.getEditState().counts[dupId] === 0);
+    check('削除：削除するとカード本体とデッキ枚数が消える',
+      I2.T.deleteCard('slime') === true && !I2.T.getEditState().cards.slime && I2.T.getEditState().counts.slime === undefined);
+    check('削除：デッキに入っていたカード（3枚）を消すと合計が30枚未満になり理由が表示される',
+      I2.T.deckProblems().some(p => p.includes('30枚')) && I2.doc.getElementById('deck-msg').textContent.includes('30枚'));
+    check('削除：存在しないカードの削除は失敗する', I2.T.deleteCard('no_such_card') === false);
+    check('削除：トークンは編集画面に存在しない（編集・削除の対象にならない）',
+      I2.T.getEditState().cards.slime_token === undefined && I2.T.deleteCard('slime_token') === false);
+
+    // --- IDの衝突回避と64種上限（クライアント） ---
+    const madeIds = new Set();
+    for (let i = 0; i < 5; i++) madeIds.add(I2.T.createCard('follower'));
+    check('作成：連続で作成してもIDは衝突しない（5回とも別ID）',
+      madeIds.size === 5 && [...madeIds].every(id => /^[a-zA-Z0-9_-]{1,64}$/.test(id)));
+    let guard = 0;
+    while (Object.keys(I2.T.getEditState().cards).length < 64 && guard++ < 100) I2.T.createCard('follower');
+    check('作成：カードは最大64種まで（上限では作成できない）',
+      Object.keys(I2.T.getEditState().cards).length === 64 && I2.T.createCard('follower') === null
+      && I2.doc.getElementById('editor-status').textContent.includes('最大64種'),
+      I2.doc.getElementById('editor-status').textContent);
+
+    // --- 作成したカード入りの保存デッキでオンライン持ち込み ---
+    const cardsJ = {};
+    {
+      const src = JSON.parse(JSON.stringify(H.T.resolveLoadoutL(null).cards));
+      delete src.slime_token;
+      for (const id of Object.keys(src)) cardsJ[id] = src[id];
+      cardsJ['custom_client1'] = { type: 'follower', name: 'クライアント作', icon: '🦖', color: '#225577', cost: 2, atk: 2, hp: 2, text: '自作カード。' };
+    }
+    const deckJ = ['slime', 'goblin', 'wolf', 'knight', 'fairy', 'skeleton', 'assassin', 'mage', 'treant', 'unicorn']
+      .flatMap(id => [id, id, id]);
+    deckJ[0] = 'custom_client1'; deckJ[1] = 'custom_client1'; deckJ[2] = 'custom_client1'; // slime×3 → 自作×3
+    const storageJ = makeLocalStorage();
+    storageJ.setItem('mb_custom_v1', JSON.stringify({ cards: cardsJ, deck: deckJ }));
+    const J = loadPage(PORT, storageJ);
+    check('作成：自作カード入りの保存デッキはロビー表示でカスタムデッキと分かる',
+      J.T.savedDeckLabel().includes('カスタムデッキ'), J.T.savedDeckLabel());
+    J.doc.getElementById('oname').value = '作成者';
+    J.doc.getElementById('btn-create-room').click();
+    await until(() => J.T.cur && J.T.cur.me, 8000, '自作カード持ち込みの入室');
+    check('作成：自作カード入りの保存デッキでオンライン対戦に持ち込める（customDeck=true）',
+      J.T.cur.me.customDeck === true);
+
+    // --- 無効な保存デッキ（削除等で成立しなくなった想定）は分かる表示になる ---
+    const storageK = makeLocalStorage();
+    storageK.setItem('mb_custom_v1', JSON.stringify({ cards: cardsJ, deck: deckJ.slice(0, 29) })); // 29枚＝不成立
+    const K = loadPage(PORT, storageK);
+    check('削除後など無効になった保存デッキは、ロビー表示で「使えないため」と分かる',
+      K.T.savedDeckLabel().includes('使えないため'), K.T.savedDeckLabel());
+
+    // --- 複数効果：編集画面で効果を追加・削除でき、保存データに反映される ---
+    const L2 = loadPage(PORT);
+    L2.T.openEditor();
+    check('複数効果：初期状態ではフェアリーのファンファーレは1行（ドロー）',
+      L2.T.getFxRows('fairy', 'ff').length === 1 && L2.T.getFxRows('fairy', 'ff')[0].kind === 'draw');
+    check('複数効果：効果を追加できる（1行→2行）',
+      L2.T.addFxRow('fairy', 'ff') === true && L2.T.getFxRows('fairy', 'ff').length === 2);
+    L2.doc.getElementById('edf-fairy-ff-1-kind').value = 'dmgLeader';
+    L2.doc.getElementById('edf-fairy-ff-1-val').value = '2';
+    check('複数効果：2つの効果を持つカードを保存できる', L2.T.saveEditor() === true);
+    check('複数効果：保存データに両方の効果が入っている',
+      L2.T.loadSavedRaw().cards.fairy.fanfare.draw === 1 && L2.T.loadSavedRaw().cards.fairy.fanfare.dmgLeader === 2,
+      JSON.stringify(L2.T.loadSavedRaw().cards.fairy.fanfare));
+    check('複数効果：効果を外すと保存データからも消える',
+      L2.T.removeFxRow('fairy', 'ff', 1) === true && L2.T.saveEditor() === true &&
+      L2.T.loadSavedRaw().cards.fairy.fanfare.dmgLeader === undefined && L2.T.loadSavedRaw().cards.fairy.fanfare.draw === 1);
+    check('複数効果：スペルにも効果を追加できる',
+      L2.T.addFxRow('smite', 'fx') === true && L2.T.getFxRows('smite', 'fx').length === 2);
+
+    // --- マイナス効果：編集画面でマイナス値を保存でき、サニタイズでも保持される ---
+    L2.doc.getElementById('edf-mage-ff-0-val').value = '-3';
+    check('マイナス効果：マイナスの数値を保存できる',
+      L2.T.saveEditor() === true && L2.T.loadSavedRaw().cards.mage.fanfare.dmgLeader === -3,
+      JSON.stringify(L2.T.loadSavedRaw().cards.mage.fanfare));
+    check('マイナス効果：クライアント側サニタイズでもマイナスが保持される',
+      L2.T.sanitizeCardSetL(L2.T.loadSavedRaw().cards).mage.fanfare.dmgLeader === -3);
+    check('マイナス効果：説明文では回復に反転する',
+      L2.T.describeFxL({ dmgLeader: -3 }).some(t => t.includes('回復')));
+
+    // --- ツールチップ・先攻表示（対戦画面） ---
+    const M2 = loadPage(PORT);
+    M2.doc.getElementById('btn-mode-cpu').click();
+    check('ツールチップ：手札カードに効果説明（data-tip）が付いている',
+      M2.doc.getElementById('hand').innerHTML.includes('data-tip='));
+    check('先攻表示：firstPlayer が決まっていて画面に先攻が出る',
+      (M2.T.cur.firstPlayer === 0 || M2.T.cur.firstPlayer === 1) &&
+      M2.doc.getElementById('first-tag').textContent.includes('先攻'),
+      M2.doc.getElementById('first-tag').textContent);
+  } catch (e) {
+    check('クライアントテスト完了まで到達', false, e.message);
+  } finally {
+    server.kill();
+  }
+  console.log(`\n合計: ${passes + failures}件 / 合格 ${passes} / 失敗 ${failures}`);
+  console.log(failures === 0 ? '🎉 全テスト合格' : `⚠️ ${failures}件の失敗`);
+  process.exit(failures === 0 ? 0 : 1);
+})();
