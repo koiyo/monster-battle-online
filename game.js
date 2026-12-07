@@ -28,7 +28,12 @@
 //   healLeader n … 自分リーダーを n 回復
 //   draw n … n 枚ドロー
 //   dmgAllFoe n … 相手フォロワー全体に n ダメージ
-//   summon defId … トークンフォロワーを場に出す（空きがある場合のみ）
+//   summon n … ミニスライムを n 体出す（数値＝出る数。場に空きがある分だけ。
+//               旧データの 'slime_token' 文字列は 1 体として読み替える＝後方互換）
+//   grantLastwords fx … 対象の自分のフォロワー1体に、ラストワード効果 fx を付与する
+//               （ファンファーレ／スペル専用・対象は任意：選ばなければ付与しない。
+//                付与された効果は、そのフォロワーが場を離れるまで有効で、
+//                破壊されたときにラストワードとして発動する）
 //   dmgTarget n … 対象の相手フォロワーに n ダメージ（スペル専用・要ターゲット）
 //   destroyTarget true … 対象の相手フォロワーを破壊（スペル専用・要ターゲット）
 //   buffTarget [a,h] … 対象の自分のフォロワーを +a/+h（スペル専用・要ターゲット）
@@ -47,7 +52,7 @@ const CARDS = {
   skeleton: { type: 'follower', name: 'スケルトン', icon: '💀', color: '#8f8f8f', cost: 2, atk: 2, hp: 1, lastwords: { dmgLeader: 1 }, text: 'ラストワード：相手リーダーに1ダメージ。' },
   assassin: { type: 'follower', name: 'アサシン', icon: '🗡️', color: '#5b4a8a', cost: 3, atk: 3, hp: 1, rush: true, text: '疾走：出したターンから攻撃できる。' },
   mage:     { type: 'follower', name: 'メイジ', icon: '🔮', color: '#7a4a9e', cost: 3, atk: 2, hp: 2, fanfare: { dmgLeader: 2 }, text: 'ファンファーレ：相手リーダーに2ダメージ。' },
-  treant:   { type: 'follower', name: 'トレント', icon: '🌳', color: '#4e7a3a', cost: 3, atk: 2, hp: 4, lastwords: { summon: 'slime_token' }, text: 'ラストワード：ミニスライム1体を出す。' },
+  treant:   { type: 'follower', name: 'トレント', icon: '🌳', color: '#4e7a3a', cost: 3, atk: 2, hp: 4, lastwords: { summon: 1 }, text: 'ラストワード：ミニスライム1体を出す。' },
   unicorn:  { type: 'follower', name: 'ユニコーン', icon: '🦄', color: '#d8a7c3', cost: 4, atk: 3, hp: 3, fanfare: { healLeader: 3 }, text: 'ファンファーレ：リーダーを3回復。' },
   golem:    { type: 'follower', name: 'ゴーレム', icon: '🗿', color: '#8a6d3b', cost: 4, atk: 3, hp: 5, ward: true, text: '守護：相手はこのフォロワーを攻撃しなければならない。' },
   phoenix:  { type: 'follower', name: 'フェニックス', icon: '🔥', color: '#d84a1f', cost: 5, atk: 4, hp: 3, lastwords: { dmgLeader: 2 }, text: 'ラストワード：相手リーダーに2ダメージ。' },
@@ -85,7 +90,11 @@ const MAX_COPIES = 3;   // 同じカードは最大3枚まで
 // - コスト0〜10、フォロワーの攻撃0〜15／体力1〜20、
 //   効果数値はマイナスも許可し、既存の上限と対称な範囲に丸める：
 //   dmgLeader/healLeader/dmgAllFoe −10〜10、draw −3〜3、dmgTarget −15〜15、
-//   buffTarget は各 −10〜10。0 の効果キーは落とす。destroyTarget は true のみ。summon はトークンのみ許可。
+//   buffTarget は各 −10〜10。0 の効果キーは落とす。destroyTarget は true のみ。
+//   summon は「出るミニスライムの数」1〜5（旧形式の 'slime_token' 文字列は1に読み替える）。
+//   grantLastwords は内側の効果をフォロワー用ルールで再帰的に検証する（入れ子の付与は不可）。
+//   付与はファンファーレ／スペルでのみ許可し、ラストワード内では落とす
+//   （破壊時にその場で対象を選ぶことはできないため）。
 // - スペルに相手対象の効果（dmgTarget/destroyTarget）と自分のフォロワー対象の効果
 //   （buffTarget）が混在する場合は、相手対象を優先し buffTarget を落とす（対象は1つだけ）。
 // - スペルの対象要否（needsTarget）は効果からサーバー側で決め直す（送信値は信用しない）。
@@ -101,16 +110,29 @@ function clampInt(v, min, max, fb) {
 }
 
 // 効果オブジェクトの検証。kind: 'follower'（ファンファーレ／ラストワード用）| 'spell'
+// allowGrant: 付与（grantLastwords）を許可するか。ファンファーレ／スペルでは true、
+// ラストワードと付与の内側では false（対象選択ができない場面では付与は使えない）。
 // 許可されたキーだけを残し、数値は上限と対称な範囲（マイナス可）に丸める。
 // 複数の効果キーを同時に保持できる。使えるキーが無ければ null。
-function sanitizeFx(raw, kind) {
+function sanitizeFx(raw, kind, allowGrant) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const fx = {};
   const dmgLeader = clampInt(raw.dmgLeader, -10, 10, 0); if (dmgLeader) fx.dmgLeader = dmgLeader;
   const healLeader = clampInt(raw.healLeader, -10, 10, 0); if (healLeader) fx.healLeader = healLeader;
   const draw = clampInt(raw.draw, -3, 3, 0); if (draw) fx.draw = draw;
   const dmgAllFoe = clampInt(raw.dmgAllFoe, -10, 10, 0); if (dmgAllFoe) fx.dmgAllFoe = dmgAllFoe;
-  if (raw.summon === TOKEN_ID) fx.summon = TOKEN_ID;
+  // summon: 数値＝出るミニスライムの数（1〜5）。旧形式 'slime_token' は1体に読み替える。
+  // それ以外の文字列（他のカードIDなど）は無効として落とす。
+  if (raw.summon === TOKEN_ID) fx.summon = 1;
+  else if (typeof raw.summon === 'number' ||
+           (typeof raw.summon === 'string' && /^-?\d+$/.test(raw.summon.trim()))) {
+    const n = clampInt(raw.summon, 0, 5, 0); if (n > 0) fx.summon = n;
+  }
+  if (allowGrant && raw.grantLastwords) {
+    // 内側はフォロワー用ルールで検証し、入れ子の付与は許可しない
+    const inner = sanitizeFx(raw.grantLastwords, 'follower', false);
+    if (inner) fx.grantLastwords = inner;
+  }
   if (kind === 'spell') {
     const dmgTarget = clampInt(raw.dmgTarget, -15, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
     if (raw.destroyTarget === true) fx.destroyTarget = true;
@@ -118,8 +140,9 @@ function sanitizeFx(raw, kind) {
       const b = [clampInt(raw.buffTarget[0], -10, 10, 0), clampInt(raw.buffTarget[1], -10, 10, 0)];
       if (b[0] !== 0 || b[1] !== 0) fx.buffTarget = b;
     }
-    // 相手対象の効果と自軍対象の強化が混在したら、相手対象を優先して buffTarget を落とす
+    // 相手対象の効果と自軍対象の効果（強化・付与）が混在したら、相手対象を優先して落とす
     if ((fx.dmgTarget || fx.destroyTarget) && fx.buffTarget) delete fx.buffTarget;
+    if ((fx.dmgTarget || fx.destroyTarget) && fx.grantLastwords) delete fx.grantLastwords;
   }
   return Object.keys(fx).length ? fx : null;
 }
@@ -134,7 +157,8 @@ function describeFx(fx) {
   if (fx.healLeader) out.push(fx.healLeader > 0 ? `自分リーダーを${fx.healLeader}回復` : `自分リーダーに${-fx.healLeader}ダメージ`);
   if (fx.draw) out.push(fx.draw > 0 ? `カードを${fx.draw}枚引く` : `手札を${-fx.draw}枚捨てる`);
   if (fx.dmgAllFoe) out.push(fx.dmgAllFoe > 0 ? `相手フォロワー全体に${fx.dmgAllFoe}ダメージ` : `相手フォロワー全体を${-fx.dmgAllFoe}回復`);
-  if (fx.summon) out.push('ミニスライムを出す');
+  if (fx.summon) out.push(`ミニスライムを${fx.summon}体出す`);
+  if (fx.grantLastwords) out.push(`自分のフォロワー1体に「ラストワード：${describeFx(fx.grantLastwords).join('、')}」を付与`);
   if (fx.dmgTarget) out.push(fx.dmgTarget > 0 ? `対象の相手フォロワーに${fx.dmgTarget}ダメージ` : `対象の相手フォロワーを${-fx.dmgTarget}回復`);
   if (fx.destroyTarget) out.push('対象の相手フォロワーを破壊');
   if (fx.buffTarget) out.push(`対象の自分のフォロワーを${sgn(fx.buffTarget[0])}/${sgn(fx.buffTarget[1])}`);
@@ -193,16 +217,18 @@ function sanitizeCard(raw, id) {
     };
     if (raw.ward === true) def.ward = true;
     if (raw.rush === true) def.rush = true;
-    const fanfare = sanitizeFx(raw.fanfare, 'follower'); if (fanfare) def.fanfare = fanfare;
-    const lastwords = sanitizeFx(raw.lastwords, 'follower'); if (lastwords) def.lastwords = lastwords;
+    const fanfare = sanitizeFx(raw.fanfare, 'follower', true); if (fanfare) def.fanfare = fanfare;
+    const lastwords = sanitizeFx(raw.lastwords, 'follower', false); if (lastwords) def.lastwords = lastwords;
+    // ファンファーレに付与があれば、出すときに対象（自分のフォロワー）を選ぶ
+    if (fanfare && fanfare.grantLastwords) def.needsTarget = 'own';
     return def;
   }
   // スペル
-  const fx = sanitizeFx(raw.fx, 'spell') || {};
+  const fx = sanitizeFx(raw.fx, 'spell', true) || {};
   const def = { type, name, icon, color, cost, fx, text };
   // 対象要否は効果から決め直す
   if (fx.dmgTarget || fx.destroyTarget) def.needsTarget = 'foe';
-  else if (fx.buffTarget) def.needsTarget = 'own';
+  else if (fx.buffTarget || fx.grantLastwords) def.needsTarget = 'own';
   return def;
 }
 
@@ -251,11 +277,11 @@ function sameCard(a, b) {
   if (!a || !b) return false;
   if (a.type !== b.type || a.name !== b.name || a.icon !== b.icon || a.color !== b.color ||
       a.cost !== b.cost || a.text !== b.text) return false;
+  if ((a.needsTarget || null) !== (b.needsTarget || null)) return false;
   if (a.type === 'follower') {
     if (a.atk !== b.atk || a.hp !== b.hp || !!a.ward !== !!b.ward || !!a.rush !== !!b.rush) return false;
     return sameFx(a.fanfare, b.fanfare) && sameFx(a.lastwords, b.lastwords);
   }
-  if ((a.needsTarget || null) !== (b.needsTarget || null)) return false;
   return sameFx(a.fx, b.fx);
 }
 
@@ -434,12 +460,15 @@ function resolveFx(g, pi, fx) {
     }
   }
   if (fx.summon) {
-    if (me.field.length < FIELD_LIMIT) {
-      const def = me.cards[fx.summon];
-      if (def) {
-        me.field.push({ uid: cardUid++, defId: fx.summon, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: true, attacked: false });
-        parts.push(`${def.name} を出した`);
+    // 数値＝出るミニスライムの数。場に空きがある分だけ出す。
+    const def = me.cards[TOKEN_ID];
+    if (def) {
+      let made = 0;
+      for (let i = 0; i < fx.summon && me.field.length < FIELD_LIMIT; i++) {
+        me.field.push({ uid: cardUid++, defId: TOKEN_ID, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: true, attacked: false, granted: [] });
+        made++;
       }
+      if (made) parts.push(`ミニスライムを${made}体出した`);
     }
   }
   if (fx.draw) {
@@ -454,6 +483,23 @@ function resolveFx(g, pi, fx) {
     }
   }
   return parts;
+}
+
+// 対象フォロワーにラストワード効果を付与する。付与は場を離れるまで有効で、
+// 複数の付与が重なってもよい（破壊時にすべて発動する）。
+function applyGrant(targetF, grantFx) {
+  if (!targetF || !grantFx) return;
+  if (!Array.isArray(targetF.granted)) targetF.granted = [];
+  targetF.granted.push(JSON.parse(JSON.stringify(grantFx)));
+}
+
+// カードの対象選択が「任意」かどうか（付与だけが対象を取る効果の場合）。
+// 任意なら、対象を選ばなくてもカードは使える（付与だけが発動しない）。
+function isTargetOptional(def) {
+  if (!def) return false;
+  if (def.type === 'follower') return !!(def.fanfare && def.fanfare.grantLastwords);
+  const fx = def.fx || {};
+  return !!fx.grantLastwords && !fx.dmgTarget && !fx.destroyTarget && !fx.buffTarget;
 }
 
 // 体力0以下のフォロワーを場から墓地へ送り、ラストワードを解決する。
@@ -476,6 +522,11 @@ function resolveDeaths(g) {
         const parts = resolveFx(g, d.owner, def.lastwords);
         if (parts.length) addLog(g, `${def.name} のラストワード： ${parts.join('、')}`);
       }
+      // 付与されていたラストワードもすべて発動する
+      for (const gf of (d.f.granted || [])) {
+        const parts = resolveFx(g, d.owner, gf);
+        if (parts.length) addLog(g, `${def.name} の付与ラストワード： ${parts.join('、')}`);
+      }
     }
     if (checkEnd(g)) return;
   }
@@ -496,12 +547,21 @@ function playCard(g, pi, handIndex, target) {
 
   if (def.type === 'follower') {
     if (me.field.length >= FIELD_LIMIT) return { error: '場が満員です（最大5体）' };
+    // ファンファーレの付与：対象は「出す前に場にいる」自軍フォロワー（自分自身は対象にできない）。
+    // 対象の指定は任意で、指定がなければ付与だけ発動しない。
+    const grantFx = def.fanfare && def.fanfare.grantLastwords;
+    let grantTargetF = null;
+    if (grantFx && target) {
+      if (target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
+      grantTargetF = me.field.find(f => f.uid === target.uid);
+      if (!grantTargetF) return { error: '対象のフォロワーがいません' };
+    }
     me.energy -= def.cost;
     me.hand.splice(handIndex, 1);
     const f = {
       uid: card.uid, defId: card.defId,
       atk: def.atk, hp: def.hp, maxHp: def.hp,
-      sick: !def.rush, attacked: false,
+      sick: !def.rush, attacked: false, granted: [],
     };
     me.field.push(f);
     g.lastPlay = { who: me.name, name: def.name, text: def.text };
@@ -510,16 +570,26 @@ function playCard(g, pi, handIndex, target) {
       const parts = resolveFx(g, pi, def.fanfare);
       if (parts.length) addLog(g, `${def.name} のファンファーレ： ${parts.join('、')}`);
     }
+    if (grantFx && grantTargetF) {
+      applyGrant(grantTargetF, grantFx);
+      const tDef = me.cards[grantTargetF.defId];
+      addLog(g, `${def.name} のファンファーレ： ${tDef.name} に「ラストワード：${describeFx(grantFx).join('、')}」を付与`);
+    }
   } else {
     // スペル
     let targetF = null;
     if (def.needsTarget) {
-      if (!target || (target.side !== 'foe' && target.side !== 'own')) return { error: '対象を選んでください' };
-      if (def.needsTarget === 'foe' && target.side !== 'foe') return { error: '相手のフォロワーを選んでください' };
-      if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
-      const owner = target.side === 'foe' ? foe : me;
-      targetF = owner.field.find(f => f.uid === target.uid);
-      if (!targetF) return { error: '対象のフォロワーがいません' };
+      if (!target) {
+        // 付与だけが対象を取るスペルは、対象なしでも使える（付与だけ発動しない）
+        if (!isTargetOptional(def)) return { error: '対象を選んでください' };
+      } else {
+        if (target.side !== 'foe' && target.side !== 'own') return { error: '対象を選んでください' };
+        if (def.needsTarget === 'foe' && target.side !== 'foe') return { error: '相手のフォロワーを選んでください' };
+        if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
+        const owner = target.side === 'foe' ? foe : me;
+        targetF = owner.field.find(f => f.uid === target.uid);
+        if (!targetF) return { error: '対象のフォロワーがいません' };
+      }
     }
     me.energy -= def.cost;
     me.hand.splice(handIndex, 1);
@@ -544,6 +614,10 @@ function playCard(g, pi, handIndex, target) {
       if (targetF.hp > targetF.maxHp) targetF.hp = targetF.maxHp;
       const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
       parts.push(`${targetDef.name} を ${sgn(ba)}/${sgn(bh)}`);
+    }
+    if (def.fx.grantLastwords && targetF) {
+      applyGrant(targetF, def.fx.grantLastwords);
+      parts.push(`${targetDef.name} に「ラストワード：${describeFx(def.fx.grantLastwords).join('、')}」を付与`);
     }
     parts.push(...resolveFx(g, pi, def.fx));
     addLog(g, `${me.name} の「${def.name}」： ${parts.join('、') || def.text}`);
@@ -629,16 +703,20 @@ function restart(g) {
 }
 
 // フォロワーの公開ビュー（場は両者とも公開情報）。cards は持ち主のセット。
+// 付与されたラストワードも効果説明（fxText）に含めて両者に見えるようにする。
 function followerView(f, cards) {
   const def = cards[f.defId];
+  const fxText = describeCard(def);
+  for (const gf of (f.granted || [])) fxText.push(`付与：ラストワード：${describeFx(gf).join('、')}`);
   return {
     uid: f.uid, defId: f.defId,
     name: def.name, icon: def.icon, color: def.color, cost: def.cost,
     atk: f.atk, hp: f.hp, maxHp: f.maxHp,
     ward: !!def.ward, rush: !!def.rush,
     sick: f.sick, canAttack: !f.sick && !f.attacked,
+    grantedCount: (f.granted || []).length,
     text: def.text,
-    fxText: describeCard(def),
+    fxText,
   };
 }
 
@@ -674,6 +752,7 @@ function viewFor(g, pi) {
           name: def.name, icon: def.icon, color: def.color, cost: def.cost,
           atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush,
           needsTarget: def.needsTarget || null,
+          targetOptional: isTargetOptional(def),
           text: def.text,
           fxText: describeCard(def),
         };
@@ -688,7 +767,7 @@ function viewFor(g, pi) {
 module.exports = {
   CARDS, DECK_LIST, DECK_SIZE, MAX_COPIES, TOKEN_ID,
   newGame, startGame, playCard, attack, endTurn, surrender, restart, viewFor,
-  resolveLoadout, sanitizeCardSet, sanitizeCard, validateDeck, describeFx, describeCard,
+  resolveLoadout, sanitizeCardSet, sanitizeCard, validateDeck, describeFx, describeCard, isTargetOptional,
   // テスト用に内部関数も公開
   _internal: { makePlayer, makeCard, drawCards, startTurn, checkEnd, resolveDeaths, resolveFx, isStandardLoadout },
 };

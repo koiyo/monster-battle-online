@@ -489,8 +489,8 @@ function unitTests() {
     const clean = game.sanitizeCardSet(raw);
     check('複数効果：ファンファーレに3効果が共存する',
       clean.fairy.fanfare.draw === 1 && clean.fairy.fanfare.dmgLeader === 2 && clean.fairy.fanfare.healLeader === 3);
-    check('複数効果：ラストワードに召喚＋ダメージが共存する',
-      clean.treant.lastwords.summon === 'slime_token' && clean.treant.lastwords.dmgLeader === 1);
+    check('複数効果：ラストワードに召喚＋ダメージが共存する（旧形式の summon 文字列は数値1＝1体に読み替える）',
+      clean.treant.lastwords.summon === 1 && clean.treant.lastwords.dmgLeader === 1);
     check('複数効果：スペルにドロー＋リーダーダメージが共存し、対象不要のまま',
       clean.smite.fx.dmgLeader === 4 && clean.smite.fx.draw === 1 && clean.smite.needsTarget === undefined);
     check('複数効果：対象効果＋非対象効果が共存し、対象は相手フォロワー',
@@ -622,6 +622,189 @@ function unitTests() {
       game.describeFx({ dmgLeader: -2 }).some(t => t.includes('回復')) &&
       game.describeFx({ buffTarget: [-1, -2] }).some(t => t.includes('-1/-2')) &&
       game.describeFx({ draw: -1 }).some(t => t.includes('捨てる')));
+  }
+  // 召喚数値：summon の数値＝出るミニスライムの数（サニタイズと後方互換）
+  {
+    const stdCards = () => { const c = JSON.parse(JSON.stringify(game.CARDS)); delete c.slime_token; return c; };
+    const raw = stdCards();
+    raw.treant.lastwords = { summon: 3 };
+    raw.fairy.fanfare = { summon: 99 };
+    raw.mage.fanfare = { summon: '2' };
+    raw.wolf.fanfare = { summon: 0 };
+    raw.goblin = { ...raw.goblin, fanfare: { summon: -2 } };
+    const clean = game.sanitizeCardSet(raw);
+    check('召喚数値：summon 3 はそのまま保持される（数＝出る数）', clean.treant.lastwords.summon === 3);
+    check('召喚数値：summon 99 は上限5に丸める', clean.fairy.fanfare.summon === 5, `${clean.fairy.fanfare.summon}`);
+    check('召喚数値：数値文字列 "2" も数として読む', clean.mage.fanfare.summon === 2);
+    check('召喚数値：summon 0 は効果として落ちる', !clean.wolf.fanfare || clean.wolf.fanfare.summon === undefined);
+    check('召喚数値：summon マイナスは効果として落ちる', !clean.goblin.fanfare || clean.goblin.fanfare.summon === undefined);
+    check('召喚数値：説明文は「○体出す」になる',
+      game.describeFx({ summon: 2 }).some(t => t.includes('ミニスライムを2体出す')));
+    // 旧形式（'slime_token' 文字列）で保存された標準セットは、読み替え後に標準と同一＝カスタム扱いにならない
+    const legacy = stdCards();
+    legacy.treant.lastwords = { summon: 'slime_token' };
+    const loLegacy = game.resolveLoadout({ cards: legacy, deck: game.DECK_LIST.slice() });
+    check('召喚数値：旧形式で保存した標準セットはフォールバックせず標準扱いのまま',
+      loLegacy.fallback === false && loLegacy.custom === false,
+      `fallback=${loLegacy.fallback} custom=${loLegacy.custom}`);
+    const loStd = game.resolveLoadout({ cards: stdCards(), deck: game.DECK_LIST.slice() });
+    check('召喚数値：新形式（数値）の標準セットも標準扱い', loStd.custom === false && loStd.fallback === false);
+  }
+  // 召喚数値：対戦でその数だけミニスライムが出る
+  {
+    const customCards = JSON.parse(JSON.stringify(game.CARDS)); delete customCards.slime_token;
+    customCards.treant.lastwords = { summon: 3 };
+    const lo = game.resolveLoadout({ cards: customCards, deck: game.DECK_LIST.slice() });
+    const g = game.newGame('A', lo);
+    game.startGame(g, 'B', null, 0);
+    const [A] = g.players;
+    const treant = place(g, 0, 'treant', { hp: 3 });
+    const golem = place(g, 1, 'golem');
+    game.attack(g, 0, treant.uid, { type: 'follower', uid: golem.uid }); // 反撃3でトレントが倒れる
+    check('召喚数値：summon 3 のラストワードでミニスライムが3体出る',
+      A.field.filter(f => f.defId === 'slime_token').length === 3,
+      A.field.map(f => f.defId).join(','));
+    // 標準トレントは1体だけ
+    const g2 = freshGame();
+    const [A2] = g2.players;
+    const treant2 = place(g2, 0, 'treant', { hp: 3 });
+    const golem2 = place(g2, 1, 'golem');
+    game.attack(g2, 0, treant2.uid, { type: 'follower', uid: golem2.uid });
+    check('召喚数値：標準トレントはミニスライム1体だけ出る',
+      A2.field.filter(f => f.defId === 'slime_token').length === 1);
+    // 場の上限を超える分は出ない
+    const g3 = game.newGame('A', lo);
+    game.startGame(g3, 'B', null, 0);
+    const [A3] = g3.players;
+    for (let i = 0; i < 4; i++) place(g3, 0, 'slime');
+    const treant3 = place(g3, 0, 'treant', { hp: 3 });
+    const golem3 = place(g3, 1, 'golem');
+    game.attack(g3, 0, treant3.uid, { type: 'follower', uid: golem3.uid });
+    check('召喚数値：場が5体上限なら空きの分だけ出る（4体＋1体）',
+      A3.field.length === 5 && A3.field.filter(f => f.defId === 'slime_token').length === 1,
+      `場${A3.field.length}`);
+  }
+  // 付与（grantLastwords）：サニタイズ
+  {
+    const stdCards = () => { const c = JSON.parse(JSON.stringify(game.CARDS)); delete c.slime_token; return c; };
+    const raw = stdCards();
+    raw.heal.fx = { grantLastwords: { draw: 1 } };
+    raw.powerup.fx = { buffTarget: [1, 1], grantLastwords: { dmgLeader: 2 } };
+    raw.fireball.fx = { dmgTarget: 3, grantLastwords: { draw: 1 } };
+    raw.smite.fx = { grantLastwords: { dmgLeader: 99 } };
+    raw.fairy.fanfare = { grantLastwords: { summon: 2 } };
+    raw.skeleton.lastwords = { grantLastwords: { draw: 1 } };
+    raw.mage.fanfare = { grantLastwords: { grantLastwords: { draw: 1 } } };
+    const clean = game.sanitizeCardSet(raw);
+    check('付与：スペルの付与が保持され、対象は自軍（own）になる',
+      clean.heal.fx.grantLastwords.draw === 1 && clean.heal.needsTarget === 'own');
+    check('付与：付与だけのスペルは対象が任意（isTargetOptional）',
+      game.isTargetOptional(clean.heal) === true);
+    check('付与：強化と付与は共存でき、その場合は対象が必須のまま',
+      !!clean.powerup.fx.buffTarget && clean.powerup.fx.grantLastwords.dmgLeader === 2 &&
+      clean.powerup.needsTarget === 'own' && game.isTargetOptional(clean.powerup) === false);
+    check('付与：相手対象の効果と混在したら付与は落ち、対象は相手（foe）のまま',
+      clean.fireball.fx.grantLastwords === undefined && clean.fireball.fx.dmgTarget === 3 && clean.fireball.needsTarget === 'foe');
+    check('付与：内側の数値も上限に丸められる（99→10）', clean.smite.fx.grantLastwords.dmgLeader === 10);
+    check('付与：ファンファーレの付与が保持され、フォロワーにも対象（own）が付く',
+      clean.fairy.fanfare.grantLastwords.summon === 2 && clean.fairy.needsTarget === 'own' &&
+      game.isTargetOptional(clean.fairy) === true);
+    check('付与：ラストワードの中の付与は落とされる（対象を選べないため）',
+      !clean.skeleton.lastwords || clean.skeleton.lastwords.grantLastwords === undefined);
+    check('付与：入れ子の付与は落とされる',
+      !clean.mage.fanfare || clean.mage.fanfare.grantLastwords === undefined);
+    check('付与：説明文に付与内容が含まれる',
+      game.describeFx({ grantLastwords: { draw: 1 } }).some(t => t.includes('付与') && t.includes('ラストワード')));
+  }
+  // 付与：対戦での発動（スペル／ファンファーレ、対象任意、重ねがけ）
+  {
+    const customCards = JSON.parse(JSON.stringify(game.CARDS)); delete customCards.slime_token;
+    customCards['gdraw'] = { type: 'spell', name: '付与：ドロー', icon: '🎁', color: '#336699', cost: 1, fx: { grantLastwords: { draw: 1 } }, text: '' };
+    customCards['gslime'] = { type: 'spell', name: '付与：スライム', icon: '🎁', color: '#336699', cost: 1, fx: { grantLastwords: { summon: 2 } }, text: '' };
+    customCards['granter'] = { type: 'follower', name: '付与者', icon: '🧙', color: '#336699', cost: 2, atk: 2, hp: 2, fanfare: { grantLastwords: { dmgLeader: 2 } }, text: '' };
+    const lo = game.resolveLoadout({ cards: customCards, deck: game.DECK_LIST.slice() });
+    check('付与：付与カード入りの持ち込みが採用される', lo.fallback === false && lo.custom === true);
+
+    const g = game.newGame('A', lo);
+    game.startGame(g, 'B', null, 0);
+    const [A, B] = g.players;
+    A.energy = 10;
+    const wolf = place(g, 0, 'wolf'); // 3/2
+    setHand(A, ['gdraw', 'slime']);
+    const viewHand = game.viewFor(g, 0);
+    const gdrawView = viewHand.me.hand.find(c => c.defId === 'gdraw');
+    check('付与：手札の付与スペルは対象（own）・対象任意として見える',
+      !!gdrawView && gdrawView.needsTarget === 'own' && gdrawView.targetOptional === true,
+      JSON.stringify(gdrawView && { needsTarget: gdrawView.needsTarget, targetOptional: gdrawView.targetOptional }));
+    const r1 = game.playCard(g, 0, 0, { side: 'own', uid: wolf.uid });
+    check('付与：スペルで自軍フォロワーにラストワードを付与できる',
+      !r1.error && (wolf.granted || []).length === 1 && wolf.granted[0].draw === 1, r1.error || '');
+    const viewB = game.viewFor(g, 1);
+    check('付与：相手から見た場のフォロワーにも付与が効果説明に出る',
+      viewB.foe.field.length === 1 && viewB.foe.field[0].fxText.some(t => t.includes('付与')) &&
+      viewB.foe.field[0].grantedCount === 1,
+      JSON.stringify(viewB.foe.field[0] && viewB.foe.field[0].fxText));
+    // 重ねがけ：もう1枚付与してから倒すと、両方発動する
+    setHand(A, ['gdraw', 'slime']);
+    game.playCard(g, 0, 0, { side: 'own', uid: wolf.uid });
+    check('付与：同じフォロワーに重ねて付与できる', (wolf.granted || []).length === 2);
+    const golem = place(g, 1, 'golem'); // 3/5
+    setHand(A, ['slime']);
+    game.attack(g, 0, wolf.uid, { type: 'follower', uid: golem.uid }); // 反撃3でオオカミが倒れる
+    check('付与：破壊されると付与ラストワードが発動する（ドロー×2で手札1→3）',
+      A.hand.length === 3, `手札${A.hand.length}`);
+    check('付与：発動後はフォロワーごと場から消える', !A.field.some(f => f.uid === wolf.uid));
+
+    // 付与（召喚）：倒れたらミニスライムが2体出る
+    const g2 = game.newGame('A', lo);
+    game.startGame(g2, 'B', null, 0);
+    const [A2] = g2.players;
+    A2.energy = 10;
+    const slime = place(g2, 0, 'slime'); // 1/2
+    setHand(A2, ['gslime']);
+    game.playCard(g2, 0, 0, { side: 'own', uid: slime.uid });
+    const golem2 = place(g2, 1, 'golem');
+    game.attack(g2, 0, slime.uid, { type: 'follower', uid: golem2.uid }); // 反撃3でスライムが倒れる
+    check('付与：付与した「ミニスライムを2体出す」が破壊時に発動する',
+      A2.field.filter(f => f.defId === 'slime_token').length === 2,
+      A2.field.map(f => f.defId).join(','));
+
+    // 対象なし・不正な対象
+    const g3 = game.newGame('A', lo);
+    game.startGame(g3, 'B', null, 0);
+    const [A3] = g3.players;
+    A3.energy = 10;
+    setHand(A3, ['gdraw']);
+    const rNo = game.playCard(g3, 0, 0);
+    check('付与：対象を選ばなくてもスペル自体は使える（付与だけ発動しない）', !rNo.error && A3.field.length === 0, rNo.error || '');
+    const wolf3 = place(g3, 0, 'wolf');
+    setHand(A3, ['gdraw']);
+    const rBad = game.playCard(g3, 0, 0, { side: 'own', uid: 424242 });
+    check('付与：存在しない対象を指定するとエラーでカードは消費されない',
+      !!rBad.error && A3.hand.length === 1 && (wolf3.granted || []).length === 0);
+    const rFoe = game.playCard(g3, 0, 0, { side: 'foe', uid: wolf3.uid });
+    check('付与：相手側を指定するとエラー', !!rFoe.error && A3.hand.length === 1);
+
+    // ファンファーレ付与
+    const g4 = game.newGame('A', lo);
+    game.startGame(g4, 'B', null, 0);
+    const [A4, B4] = g4.players;
+    A4.energy = 10;
+    const wolf4 = place(g4, 0, 'wolf');
+    setHand(A4, ['granter']);
+    const rG = game.playCard(g4, 0, 0, { side: 'own', uid: wolf4.uid });
+    check('付与：ファンファーレで場の自軍フォロワーに付与できる',
+      !rG.error && (wolf4.granted || []).length === 1 && wolf4.granted[0].dmgLeader === 2, rG.error || '');
+    setHand(A4, ['granter']);
+    const rG2 = game.playCard(g4, 0, 0); // 対象なしでも出せる
+    check('付与：ファンファーレ付与は対象なしでもフォロワーを出せる', !rG2.error && A4.field.length === 3, rG2.error || '');
+    setHand(A4, ['granter']);
+    const rG3 = game.playCard(g4, 0, 0, { side: 'own', uid: 424242 });
+    check('付与：ファンファーレで存在しない対象を指定するとエラーで出せない',
+      !!rG3.error && A4.hand.length === 1 && A4.field.length === 3);
+    const golem4 = place(g4, 1, 'golem');
+    game.attack(g4, 0, wolf4.uid, { type: 'follower', uid: golem4.uid }); // オオカミが倒れる
+    check('付与：ファンファーレで付けたラストワードも破壊時に発動（B 20→18）', B4.hp === 18, `B HP${B4.hp}`);
   }
 }
 
@@ -890,6 +1073,41 @@ async function integrationTests() {
       check('自作カード入りでも相手の手札は見えない（枚数のみ）',
         !('hand' in jN.state.foe) && jN.state.foe.handCount === 4);
       M.ws.close(); N.ws.close();
+    }
+
+    // 12. 付与カード入りのデッキのオンライン持ち込み＋対象なし使用
+    {
+      const cards = {};
+      for (let i = 0; i < 10; i++) {
+        cards[`gspell${i}`] = { type: 'spell', name: `付与スペル${i}`, icon: '🎁', color: '#336699', cost: 1, fx: { grantLastwords: { draw: 1 } }, text: '' };
+      }
+      const deck = Object.keys(cards).flatMap(id => [id, id, id]); // 10種×3枚=30枚
+      const O = client(); await O.open;
+      O.send({ type: 'create', name: '付与ホスト', loadout: { cards, deck } });
+      const jO = await O.waitFor(m => m.type === 'joined');
+      check('付与：付与カード入りの持ち込みがオンラインで採用される（customDeck=true）',
+        jO.state.me.customDeck === true);
+      check('付与：手札の付与スペルが対象（own）・対象任意で届く',
+        jO.state.me.hand.length === 4 && jO.state.me.hand.every(c => c.needsTarget === 'own' && c.targetOptional === true),
+        JSON.stringify(jO.state.me.hand[0] || {}));
+      const P = client(); await P.open;
+      P.send({ type: 'join', code: jO.code, name: 'ゲスト' });
+      await P.waitFor(m => m.type === 'joined');
+      await O.waitFor(m => m.type === 'state' && m.state.phase === 'playing');
+      let sO = latestState(O).state;
+      if (!sO.isMyTurn) {
+        P.send({ type: 'end' });
+        sO = (await O.waitFor(m => m.type === 'state' && m.state.isMyTurn)).state;
+      }
+      const handBefore = sO.me.hand.length;
+      const errBefore = O.inbox.filter(m => m.type === 'error').length;
+      O.send({ type: 'play', handIndex: 0 }); // 対象を選ばずに付与スペルを使う
+      await sleep(300);
+      const sO2 = latestState(O).state;
+      check('付与：オンラインでも対象なしで付与スペルが使える（エラーにならない）',
+        O.inbox.filter(m => m.type === 'error').length === errBefore && sO2.me.hand.length === handBefore - 1,
+        `手札${handBefore}→${sO2.me.hand.length}`);
+      O.ws.close(); P.ws.close();
     }
   } catch (e) {
     check('統合テスト完了まで到達', false, e.message);

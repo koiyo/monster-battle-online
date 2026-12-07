@@ -103,6 +103,11 @@
   .ed-grid .wide{grid-column:1 / -1;}
   .ed-grid .chk{display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--text); padding-top:14px;}
   .ed-grid .chk input{width:18px; height:18px;}
+  .deck-row{display:flex; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px dashed var(--line);}
+  .deck-row:last-child{border-bottom:none;}
+  .deck-row .ed-ic{font-size:1.3rem;}
+  .deck-row .deck-nm{font-weight:800;}
+  .deck-row .ed-deck{margin-left:auto;}
   .fx-slot{border-top:1px dashed var(--line); padding-top:8px;}
   .fx-slot-label{display:block; font-size:.72rem; color:var(--muted); margin-bottom:4px;}
   .fx-row{display:flex; gap:6px; align-items:center; margin-bottom:6px;}
@@ -180,12 +185,18 @@
   <section id="screen-editor" class="hidden">
     <div style="margin-bottom:10px;"><button type="button" class="btn small" id="btn-editor-back">← モード選択に戻る</button></div>
     <h1 style="font-size:1.3rem;">🛠️ カード編集・デッキ</h1>
-    <p class="note">カードの名前・アイコン・コスト・能力と効果を編集し、30枚ちょうどのデッキを組んで保存できます（同じカードは最大3枚まで）。効果は1か所に最大4つまで付けられ、数値にはマイナスも使えます（マイナスは回復↔ダメージなど意味が反転します）。「＋ フォロワーを作成」「＋ スペルを作成」でカードの種類自体を増やすこともできます（最大64種まで）。各カードの「複製」「削除」も使えます。保存したデッキは、CPU対戦ではあなた専用に、オンライン対戦では各自の持ち込みとして使われます。編集していない場合は標準カード・標準デッキで遊べます。</p>
+    <p class="note">カードの名前・アイコン・コスト・能力と効果を編集し、30枚ちょうどのデッキを組んで保存できます（同じカードは最大3枚まで）。効果は1か所に最大4つまで付けられ、数値にはマイナスも使えます（マイナスは回復↔ダメージなど意味が反転します）。「ミニスライムを出す」の数値は出る数そのものです。「付与」を付けると、場に出ている自分のフォロワーにラストワードなどの効果を追加できます。「＋ フォロワーを作成」「＋ スペルを作成」でカードの種類自体を増やすこともできます（最大64種まで）。各カードの「複製」「削除」も使えます。保存したデッキは、CPU対戦ではあなた専用に、オンライン対戦では各自の持ち込みとして使われます。編集していない場合は標準カード・標準デッキで遊べます。</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
       <button type="button" class="btn primary" id="btn-add-follower">＋ フォロワーを作成</button>
       <button type="button" class="btn primary" id="btn-add-spell">＋ スペルを作成</button>
       <span class="note" id="editor-kinds"></span>
     </div>
+    <div class="online-box" id="editor-deck-box" style="border-color:var(--accent);">
+      <h3 style="margin:0 0 8px;">📥 デッキに入っているカード（<span id="deck-sec-total">0</span> / 30枚）</h3>
+      <div id="editor-deck-list"></div>
+      <p class="note" style="margin:8px 0 0;">いまデッキに入っているのはここに出ているカードだけです。枚数の調整はここでも、下の全カード一覧でもできます。</p>
+    </div>
+    <h3 style="margin:0 0 10px; font-size:1rem;">🎴 全カード一覧</h3>
     <div id="editor-list"></div>
     <div class="online-box">
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -301,6 +312,7 @@
       <p>・自分のターンに、フォロワーは1回ずつ攻撃できる。相手フォロワーを攻撃すると、お互いの攻撃力分を同時に受け合う。</p>
       <p>・<b>守護</b>のフォロワーがいる間、相手はリーダーや他のフォロワーを攻撃できず、守護を攻撃しなければならない。</p>
       <p>・<b>ファンファーレ</b>は場に出たとき、<b>ラストワード</b>は破壊されたときに発動する。</p>
+      <p>・カード編集で作れる<b>付与</b>の効果は、場に出ている自分のフォロワー1体にラストワードなどの効果を追加する（対象は選ばなくてもカード自体は使える）。付与された効果は、そのフォロワーが破壊されたときに発動する。</p>
       <p>・山札が尽きたら捨て札をシャッフルして使い回す。それも無いと引くたびに1ダメージ。</p>
       <p>・「カード編集・デッキ」で自分だけのカードと30枚デッキを作って持ち込むこともできます（オンライン対戦では各自が自分のデッキを持ち込みます）。</p>
     </div>
@@ -323,7 +335,7 @@ const LCARDS = {
   skeleton: { type: 'follower', name: 'スケルトン', icon: '💀', color: '#8f8f8f', cost: 2, atk: 2, hp: 1, lastwords: { dmgLeader: 1 }, text: 'ラストワード：相手リーダーに1ダメージ。' },
   assassin: { type: 'follower', name: 'アサシン', icon: '🗡️', color: '#5b4a8a', cost: 3, atk: 3, hp: 1, rush: true, text: '疾走：出したターンから攻撃できる。' },
   mage:     { type: 'follower', name: 'メイジ', icon: '🔮', color: '#7a4a9e', cost: 3, atk: 2, hp: 2, fanfare: { dmgLeader: 2 }, text: 'ファンファーレ：相手リーダーに2ダメージ。' },
-  treant:   { type: 'follower', name: 'トレント', icon: '🌳', color: '#4e7a3a', cost: 3, atk: 2, hp: 4, lastwords: { summon: 'slime_token' }, text: 'ラストワード：ミニスライム1体を出す。' },
+  treant:   { type: 'follower', name: 'トレント', icon: '🌳', color: '#4e7a3a', cost: 3, atk: 2, hp: 4, lastwords: { summon: 1 }, text: 'ラストワード：ミニスライム1体を出す。' },
   unicorn:  { type: 'follower', name: 'ユニコーン', icon: '🦄', color: '#d8a7c3', cost: 4, atk: 3, hp: 3, fanfare: { healLeader: 3 }, text: 'ファンファーレ：リーダーを3回復。' },
   golem:    { type: 'follower', name: 'ゴーレム', icon: '🗿', color: '#8a6d3b', cost: 4, atk: 3, hp: 5, ward: true, text: '守護：相手はこのフォロワーを攻撃しなければならない。' },
   phoenix:  { type: 'follower', name: 'フェニックス', icon: '🔥', color: '#d84a1f', cost: 5, atk: 4, hp: 3, lastwords: { dmgLeader: 2 }, text: 'ラストワード：相手リーダーに2ダメージ。' },
@@ -351,14 +363,23 @@ function lShuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.f
 
 // ===== カードセット＋デッキの検証・サニタイズ（サーバー側 game.js と同じルールの移植） =====
 function clampIntL(v, min, max, fb) { const n = parseInt(v, 10); if (Number.isNaN(n)) return fb || 0; return Math.max(min, Math.min(max, n)); }
-function sanitizeFxL(raw, kind) {
+function sanitizeFxL(raw, kind, allowGrant) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const fx = {};
   const dmgLeader = clampIntL(raw.dmgLeader, -10, 10, 0); if (dmgLeader) fx.dmgLeader = dmgLeader;
   const healLeader = clampIntL(raw.healLeader, -10, 10, 0); if (healLeader) fx.healLeader = healLeader;
   const draw = clampIntL(raw.draw, -3, 3, 0); if (draw) fx.draw = draw;
   const dmgAllFoe = clampIntL(raw.dmgAllFoe, -10, 10, 0); if (dmgAllFoe) fx.dmgAllFoe = dmgAllFoe;
-  if (raw.summon === L_TOKEN) fx.summon = L_TOKEN;
+  // summon: 数値＝出るミニスライムの数（1〜5）。旧形式 'slime_token' は1体に読み替える。
+  if (raw.summon === L_TOKEN) fx.summon = 1;
+  else if (typeof raw.summon === 'number' ||
+           (typeof raw.summon === 'string' && /^-?\d+$/.test(raw.summon.trim()))) {
+    const n = clampIntL(raw.summon, 0, 5, 0); if (n > 0) fx.summon = n;
+  }
+  if (allowGrant && raw.grantLastwords) {
+    const inner = sanitizeFxL(raw.grantLastwords, 'follower', false);
+    if (inner) fx.grantLastwords = inner;
+  }
   if (kind === 'spell') {
     const dmgTarget = clampIntL(raw.dmgTarget, -15, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
     if (raw.destroyTarget === true) fx.destroyTarget = true;
@@ -367,6 +388,7 @@ function sanitizeFxL(raw, kind) {
       if (b[0] !== 0 || b[1] !== 0) fx.buffTarget = b;
     }
     if ((fx.dmgTarget || fx.destroyTarget) && fx.buffTarget) delete fx.buffTarget;
+    if ((fx.dmgTarget || fx.destroyTarget) && fx.grantLastwords) delete fx.grantLastwords;
   }
   return Object.keys(fx).length ? fx : null;
 }
@@ -379,7 +401,8 @@ function describeFxL(fx) {
   if (fx.healLeader) out.push(fx.healLeader > 0 ? `自分リーダーを${fx.healLeader}回復` : `自分リーダーに${-fx.healLeader}ダメージ`);
   if (fx.draw) out.push(fx.draw > 0 ? `カードを${fx.draw}枚引く` : `手札を${-fx.draw}枚捨てる`);
   if (fx.dmgAllFoe) out.push(fx.dmgAllFoe > 0 ? `相手フォロワー全体に${fx.dmgAllFoe}ダメージ` : `相手フォロワー全体を${-fx.dmgAllFoe}回復`);
-  if (fx.summon) out.push('ミニスライムを出す');
+  if (fx.summon) out.push(`ミニスライムを${fx.summon}体出す`);
+  if (fx.grantLastwords) out.push(`自分のフォロワー1体に「ラストワード：${describeFxL(fx.grantLastwords).join('、')}」を付与`);
   if (fx.dmgTarget) out.push(fx.dmgTarget > 0 ? `対象の相手フォロワーに${fx.dmgTarget}ダメージ` : `対象の相手フォロワーを${-fx.dmgTarget}回復`);
   if (fx.destroyTarget) out.push('対象の相手フォロワーを破壊');
   if (fx.buffTarget) out.push(`対象の自分のフォロワーを${sgn(fx.buffTarget[0])}/${sgn(fx.buffTarget[1])}`);
@@ -424,14 +447,15 @@ function sanitizeCardL(raw, id) {
       hp: clampIntL(raw.hp, 1, 20, std && std.type === 'follower' ? std.hp : 1), text };
     if (raw.ward === true) def.ward = true;
     if (raw.rush === true) def.rush = true;
-    const fanfare = sanitizeFxL(raw.fanfare, 'follower'); if (fanfare) def.fanfare = fanfare;
-    const lastwords = sanitizeFxL(raw.lastwords, 'follower'); if (lastwords) def.lastwords = lastwords;
+    const fanfare = sanitizeFxL(raw.fanfare, 'follower', true); if (fanfare) def.fanfare = fanfare;
+    const lastwords = sanitizeFxL(raw.lastwords, 'follower', false); if (lastwords) def.lastwords = lastwords;
+    if (fanfare && fanfare.grantLastwords) def.needsTarget = 'own';
     return def;
   }
-  const fx = sanitizeFxL(raw.fx, 'spell') || {};
+  const fx = sanitizeFxL(raw.fx, 'spell', true) || {};
   const def = { type, name, icon, color, cost, fx, text };
   if (fx.dmgTarget || fx.destroyTarget) def.needsTarget = 'foe';
-  else if (fx.buffTarget) def.needsTarget = 'own';
+  else if (fx.buffTarget || fx.grantLastwords) def.needsTarget = 'own';
   return def;
 }
 function sanitizeCardSetL(rawCards) {
@@ -471,11 +495,11 @@ function sameFxL(a, b) {
 function sameCardL(a, b) {
   if (!a || !b) return false;
   if (a.type !== b.type || a.name !== b.name || a.icon !== b.icon || a.color !== b.color || a.cost !== b.cost || a.text !== b.text) return false;
+  if ((a.needsTarget || null) !== (b.needsTarget || null)) return false;
   if (a.type === 'follower') {
     if (a.atk !== b.atk || a.hp !== b.hp || !!a.ward !== !!b.ward || !!a.rush !== !!b.rush) return false;
     return sameFxL(a.fanfare, b.fanfare) && sameFxL(a.lastwords, b.lastwords);
   }
-  if ((a.needsTarget || null) !== (b.needsTarget || null)) return false;
   return sameFxL(a.fx, b.fx);
 }
 function isStandardLoadoutL(cards, deckList) {
@@ -563,9 +587,15 @@ function lResolveFx(g, pi, fx) {
     else { for (const f of foe.field) f.hp = Math.min(f.maxHp, f.hp - fx.dmgAllFoe); if (foe.field.length) parts.push(`相手フォロワー全体を ${-fx.dmgAllFoe} 回復`); }
   }
   if (fx.summon) {
-    if (me.field.length < L_FIELD_LIMIT) {
-      const def = me.cards[fx.summon];
-      if (def) { me.field.push({ uid: lUid++, defId: fx.summon, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: true, attacked: false }); parts.push(`${def.name} を出した`); }
+    // 数値＝出るミニスライムの数。場に空きがある分だけ出す。
+    const def = me.cards[L_TOKEN];
+    if (def) {
+      let made = 0;
+      for (let i = 0; i < fx.summon && me.field.length < L_FIELD_LIMIT; i++) {
+        me.field.push({ uid: lUid++, defId: L_TOKEN, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: true, attacked: false, granted: [] });
+        made++;
+      }
+      if (made) parts.push(`ミニスライムを${made}体出した`);
     }
   }
   if (fx.draw) {
@@ -593,9 +623,21 @@ function lResolveDeaths(g) {
       g.players[d.owner].discard.push({ uid: d.f.uid, defId: d.f.defId });
       lLog(g, `${def.name} は破壊された`);
       if (def.lastwords) { const parts = lResolveFx(g, d.owner, def.lastwords); if (parts.length) lLog(g, `${def.name} のラストワード： ${parts.join('、')}`); }
+      for (const gf of (d.f.granted || [])) { const parts = lResolveFx(g, d.owner, gf); if (parts.length) lLog(g, `${def.name} の付与ラストワード： ${parts.join('、')}`); }
     }
     if (lCheckEnd(g)) return;
   }
+}
+function applyGrantL(targetF, grantFx) {
+  if (!targetF || !grantFx) return;
+  if (!Array.isArray(targetF.granted)) targetF.granted = [];
+  targetF.granted.push(JSON.parse(JSON.stringify(grantFx)));
+}
+function isTargetOptionalL(def) {
+  if (!def) return false;
+  if (def.type === 'follower') return !!(def.fanfare && def.fanfare.grantLastwords);
+  const fx = def.fx || {};
+  return !!fx.grantLastwords && !fx.dmgTarget && !fx.destroyTarget && !fx.buffTarget;
 }
 function LG_playCard(g, pi, handIndex, target) {
   if (g.phase !== 'playing') return { error: 'ゲームが始まっていません' };
@@ -608,20 +650,38 @@ function LG_playCard(g, pi, handIndex, target) {
   if (def.cost > me.energy) return { error: 'エネルギーが足りません' };
   if (def.type === 'follower') {
     if (me.field.length >= L_FIELD_LIMIT) return { error: '場が満員です（最大5体）' };
+    // ファンファーレの付与：対象は「出す前に場にいる」自軍フォロワー。指定は任意。
+    const grantFx = def.fanfare && def.fanfare.grantLastwords;
+    let grantTargetF = null;
+    if (grantFx && target) {
+      if (target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
+      grantTargetF = me.field.find(f => f.uid === target.uid);
+      if (!grantTargetF) return { error: '対象のフォロワーがいません' };
+    }
     me.energy -= def.cost;
     me.hand.splice(handIndex, 1);
-    me.field.push({ uid: card.uid, defId: card.defId, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: !def.rush, attacked: false });
+    me.field.push({ uid: card.uid, defId: card.defId, atk: def.atk, hp: def.hp, maxHp: def.hp, sick: !def.rush, attacked: false, granted: [] });
     g.lastPlay = { who: me.name, name: def.name, text: def.text };
     lLog(g, `${me.name} は「${def.name}」を出した（${def.atk}/${def.hp}）`);
     if (def.fanfare) { const parts = lResolveFx(g, pi, def.fanfare); if (parts.length) lLog(g, `${def.name} のファンファーレ： ${parts.join('、')}`); }
+    if (grantFx && grantTargetF) {
+      applyGrantL(grantTargetF, grantFx);
+      const tDef = me.cards[grantTargetF.defId];
+      lLog(g, `${def.name} のファンファーレ： ${tDef.name} に「ラストワード：${describeFxL(grantFx).join('、')}」を付与`);
+    }
   } else {
     let targetF = null;
     if (def.needsTarget) {
-      if (!target || (target.side !== 'foe' && target.side !== 'own')) return { error: '対象を選んでください' };
-      if (def.needsTarget === 'foe' && target.side !== 'foe') return { error: '相手のフォロワーを選んでください' };
-      if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
-      targetF = (target.side === 'foe' ? foe : me).field.find(f => f.uid === target.uid);
-      if (!targetF) return { error: '対象のフォロワーがいません' };
+      if (!target) {
+        // 付与だけが対象を取るスペルは、対象なしでも使える（付与だけ発動しない）
+        if (!isTargetOptionalL(def)) return { error: '対象を選んでください' };
+      } else {
+        if (target.side !== 'foe' && target.side !== 'own') return { error: '対象を選んでください' };
+        if (def.needsTarget === 'foe' && target.side !== 'foe') return { error: '相手のフォロワーを選んでください' };
+        if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
+        targetF = (target.side === 'foe' ? foe : me).field.find(f => f.uid === target.uid);
+        if (!targetF) return { error: '対象のフォロワーがいません' };
+      }
     }
     me.energy -= def.cost;
     me.hand.splice(handIndex, 1);
@@ -642,6 +702,10 @@ function LG_playCard(g, pi, handIndex, target) {
       if (targetF.hp > targetF.maxHp) targetF.hp = targetF.maxHp;
       const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
       parts.push(`${targetDef.name} を ${sgn(ba)}/${sgn(bh)}`);
+    }
+    if (def.fx.grantLastwords && targetF) {
+      applyGrantL(targetF, def.fx.grantLastwords);
+      parts.push(`${targetDef.name} に「ラストワード：${describeFxL(def.fx.grantLastwords).join('、')}」を付与`);
     }
     parts.push(...lResolveFx(g, pi, def.fx));
     lLog(g, `${me.name} の「${def.name}」： ${parts.join('、') || def.text}`);
@@ -716,9 +780,11 @@ function LG_restart(g) {
 }
 function lFollowerView(f, cards) {
   const def = cards[f.defId];
+  const fxText = describeCardL(def);
+  for (const gf of (f.granted || [])) fxText.push(`付与：ラストワード：${describeFxL(gf).join('、')}`);
   return { uid: f.uid, defId: f.defId, name: def.name, icon: def.icon, color: def.color, cost: def.cost,
     atk: f.atk, hp: f.hp, maxHp: f.maxHp, ward: !!def.ward, rush: !!def.rush,
-    sick: f.sick, canAttack: !f.sick && !f.attacked, text: def.text, fxText: describeCardL(def) };
+    sick: f.sick, canAttack: !f.sick && !f.attacked, grantedCount: (f.granted || []).length, text: def.text, fxText };
 }
 function LG_viewFor(g, pi) {
   const me = g.players[pi], foe = g.players[1 - pi];
@@ -729,7 +795,7 @@ function LG_viewFor(g, pi) {
     winnerName: g.winner != null ? g.players[g.winner].name : null, turnCount: g.turnCount,
     me: me ? { ...pub(me), customDeck: !!me.customDeck, hand: me.hand.map(c => { const def = me.cards[c.defId];
       return { uid: c.uid, defId: c.defId, type: def.type, name: def.name, icon: def.icon, color: def.color, cost: def.cost,
-        atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush, needsTarget: def.needsTarget || null, text: def.text, fxText: describeCardL(def) }; }) } : null,
+        atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush, needsTarget: def.needsTarget || null, targetOptional: isTargetOptionalL(def), text: def.text, fxText: describeCardL(def) }; }) } : null,
     foe: pub(foe), lastPlay: g.lastPlay, log: g.log.slice(-40), foeJoined: g.players.length > 1, foeConnected: true };
 }
 </script>
@@ -932,7 +998,7 @@ function render() {
   // ヒント
   let hint = '';
   if (sel && sel.kind === 'attacker') hint = '攻撃対象を選んでください（相手フォロワーか相手リーダー）';
-  else if (sel && sel.kind === 'spell') hint = sel.needsTarget === 'foe' ? '対象の相手フォロワーを選んでください' : '対象の自分のフォロワーを選んでください';
+  else if (sel && sel.kind === 'spell') hint = (sel.needsTarget === 'foe' ? '対象の相手フォロワーを選んでください' : '対象の自分のフォロワーを選んでください') + (sel.optional ? '（もう一度カードをタップすると対象なしで使用）' : '');
   else if (st.isMyTurn && st.phase === 'playing') hint = '緑の枠のフォロワーは攻撃できます。カードをタップで使用。';
   $('hintbar').textContent = hint;
   $('btn-cancel-sel').classList.toggle('hidden', !sel);
@@ -985,9 +1051,15 @@ function onHandClick(i) {
   if (c.cost > cur.me.energy) { toast('エネルギーが足りません'); return; }
   if (c.type === 'follower' && cur.me.field.length >= 5) { toast('場が満員です（最大5体）'); return; }
   if (c.needsTarget) {
+    // 選択中の同じカードをもう一度タップ → 対象なしで使用（付与など対象が任意のカードだけ）
+    if (sel && sel.kind === 'spell' && sel.handIndex === i && c.targetOptional) { doPlay(i, null); return; }
     const hasTarget = c.needsTarget === 'foe' ? cur.foe.field.length > 0 : cur.me.field.length > 0;
-    if (!hasTarget) { toast('対象のフォロワーがいません'); return; }
-    sel = { kind: 'spell', handIndex: i, needsTarget: c.needsTarget };
+    if (!hasTarget) {
+      // 対象が任意のカード（付与など）は、対象がいなくてもそのまま使える
+      if (c.targetOptional) { doPlay(i, null); return; }
+      toast('対象のフォロワーがいません'); return;
+    }
+    sel = { kind: 'spell', handIndex: i, needsTarget: c.needsTarget, optional: !!c.targetOptional };
     render();
     return;
   }
@@ -1159,23 +1231,40 @@ function refreshReconnectBox() {
 let editState = null; // { cards: {id: def}, counts: {id: n} }
 const FX_KIND_FOLLOWER = [
   ['none', 'なし'], ['dmgLeader', '相手リーダーにダメージ'], ['healLeader', '自分リーダーを回復'],
-  ['draw', 'カードを引く'], ['dmgAllFoe', '相手フォロワー全体にダメージ'], ['summon', 'ミニスライムを出す'],
+  ['draw', 'カードを引く'], ['dmgAllFoe', '相手フォロワー全体にダメージ'], ['summon', 'ミニスライムを出す（数値＝出る数）'],
+];
+// ファンファーレでは「付与」も選べる（ラストワードの中では対象を選べないので付けられない）
+const FX_KIND_FANFARE = [
+  ...FX_KIND_FOLLOWER,
+  ['grantLastwords', '付与：自分のフォロワーにラストワードを追加'],
 ];
 const FX_KIND_SPELL = [
   ['dmgTarget', '対象の相手フォロワーにダメージ'], ['destroyTarget', '対象の相手フォロワーを破壊'],
   ['buffTarget', '対象の自分のフォロワーを強化（攻／体）'], ['dmgLeader', '相手リーダーにダメージ'],
   ['healLeader', '自分リーダーを回復'], ['draw', 'カードを引く'], ['dmgAllFoe', '相手フォロワー全体にダメージ'],
+  ['grantLastwords', '付与：自分のフォロワーにラストワードを追加'],
+];
+// 付与するラストワードの中身（効果1つ分）の選択肢
+const GRANT_INNER_KINDS = [
+  ['dmgLeader', '相手リーダーにダメージ'], ['healLeader', '自分リーダーを回復'],
+  ['draw', 'カードを引く'], ['dmgAllFoe', '相手フォロワー全体にダメージ'], ['summon', 'ミニスライムを出す（数値＝出る数）'],
 ];
 // 効果は複数付けられる：UIでは「効果の行（種類＋数値）」のリストとして編集する。
 const MAX_FX_ROWS = 4; // 1つの効果スロット（ファンファーレ等）に付けられる効果の上限
-const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'destroyTarget', 'buffTarget'];
+const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'destroyTarget', 'buffTarget', 'grantLastwords'];
 function fxToRows(fx) {
   if (!fx) return [];
   const rows = [];
   for (const kind of FX_ROW_ORDER) {
-    if (kind === 'summon') { if (fx.summon) rows.push({ kind, val: 0, val2: 0 }); }
+    if (kind === 'summon') { if (fx.summon) rows.push({ kind, val: fx.summon, val2: 0 }); }
     else if (kind === 'destroyTarget') { if (fx.destroyTarget) rows.push({ kind, val: 0, val2: 0 }); }
     else if (kind === 'buffTarget') { if (fx.buffTarget) rows.push({ kind, val: fx.buffTarget[0], val2: fx.buffTarget[1] }); }
+    else if (kind === 'grantLastwords') {
+      if (fx.grantLastwords) {
+        const gk = GRANT_INNER_KINDS.map(([v]) => v).find(k => fx.grantLastwords[k]);
+        if (gk) rows.push({ kind, val: 0, val2: 0, gkind: gk, gval: fx.grantLastwords[gk] });
+      }
+    }
     else if (fx[kind]) rows.push({ kind, val: fx[kind], val2: 0 });
   }
   return rows;
@@ -1184,9 +1273,13 @@ function rowsToFx(rows) {
   const fx = {};
   for (const r of rows || []) {
     if (!r || !r.kind || r.kind === 'none') continue;
-    if (r.kind === 'summon') fx.summon = L_TOKEN;
+    if (r.kind === 'summon') { const n = parseInt(r.val, 10); fx.summon = Number.isNaN(n) || n === 0 ? 1 : n; }
     else if (r.kind === 'destroyTarget') fx.destroyTarget = true;
     else if (r.kind === 'buffTarget') fx.buffTarget = [parseInt(r.val, 10) || 0, parseInt(r.val2, 10) || 0];
+    else if (r.kind === 'grantLastwords') {
+      const gv = parseInt(r.gval, 10);
+      if (r.gkind && !Number.isNaN(gv) && gv !== 0) { const inner = {}; inner[r.gkind] = gv; fx.grantLastwords = inner; }
+    }
     else fx[r.kind] = parseInt(r.val, 10) || 0;
   }
   return Object.keys(fx).length ? fx : undefined;
@@ -1211,25 +1304,32 @@ function fxSlotRows(id, slot) {
 }
 function fxRowsHtml(id, slot, label, kinds) {
   const rows = fxSlotRows(id, slot);
-  const rowHtml = rows.map((r, i) => `<div class="fx-row">
+  const rowHtml = rows.map((r, i) => {
+    // 付与の行は「付与する効果の種類＋数値」の入力に切り替わる
+    const mid = r.kind === 'grantLastwords'
+      ? `<select id="edf-${esc(id)}-${slot}-${i}-gkind" title="付与するラストワードの効果">${optionsHtml(GRANT_INNER_KINDS, r.gkind || 'dmgLeader')}</select>
+      <input type="number" id="edf-${esc(id)}-${slot}-${i}-gval" value="${r.gval != null ? r.gval : 1}" min="-15" max="15" title="付与する効果の数値">`
+      : `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val" value="${r.val}" min="-15" max="15" title="数値（マイナスも可）">
+      ${slot === 'fx' ? `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val2" value="${r.val2}" min="-10" max="10" title="強化・弱体化の体力分（強化のときだけ）">` : ''}`;
+    return `<div class="fx-row">
       <select id="edf-${esc(id)}-${slot}-${i}-kind">${optionsHtml(kinds, r.kind)}</select>
-      <input type="number" id="edf-${esc(id)}-${slot}-${i}-val" value="${r.val}" min="-15" max="15" title="数値（マイナスも可）">
-      ${slot === 'fx' ? `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val2" value="${r.val2}" min="-10" max="10" title="強化・弱体化の体力分（強化のときだけ）">` : ''}
+      ${mid}
       <button type="button" class="btn small" data-delfx="${esc(id)}" data-slot="${slot}" data-idx="${i}" title="この効果を外す">×</button>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   const addBtn = rows.length < MAX_FX_ROWS
     ? `<button type="button" class="btn small" data-addfx="${esc(id)}" data-slot="${slot}">＋ 効果を追加</button>` : '';
   return `<div class="wide fx-slot"><span class="fx-slot-label">${label}</span><div id="edfx-${esc(id)}-${slot}">${rowHtml}</div>${addBtn}</div>`;
 }
-function addFxRow(id, slot) {
+function addFxRow(id, slot, kindOverride) {
   if (!editState || !editState.cards[id]) return false;
   syncEditorInputs();
   if (!editState.cards[id]) return false;
   const rows = fxSlotRows(id, slot).slice();
   if (rows.length >= MAX_FX_ROWS) { setEditorStatus(`効果は1か所につき最大${MAX_FX_ROWS}つまでです。`); return false; }
-  const kinds = editState.cards[id].type === 'follower' ? FX_KIND_FOLLOWER : FX_KIND_SPELL;
+  const kinds = slot === 'fx' ? FX_KIND_SPELL : (slot === 'ff' ? FX_KIND_FANFARE : FX_KIND_FOLLOWER);
   const firstKind = kinds.find(([v]) => v !== 'none');
-  rows.push({ kind: firstKind ? firstKind[0] : 'dmgLeader', val: 1, val2: 0 });
+  rows.push({ kind: kindOverride || (firstKind ? firstKind[0] : 'dmgLeader'), val: 1, val2: 0, gkind: 'dmgLeader', gval: 1 });
   if (!editState.rows) editState.rows = {};
   if (!editState.rows[id]) editState.rows[id] = { ff: [], lw: [], fx: [] };
   editState.rows[id][slot] = rows;
@@ -1294,6 +1394,25 @@ function setEditorStatus(t) { $('editor-status').textContent = t; }
 function optionsHtml(opts, curVal) {
   return opts.map(([v, label]) => `<option value="${v}"${v === curVal ? ' selected' : ''}>${label}</option>`).join('');
 }
+// 画面上部の「デッキに入っているカード」欄を描き直す（デッキ内カードだけを一覧表示）。
+function refreshDeckSection() {
+  const box = $('editor-deck-list');
+  if (!box || !editState) return;
+  const inDeck = editorOrder().filter(id => (editState.counts[id] || 0) > 0);
+  if (!inDeck.length) {
+    box.innerHTML = '<p class="note" style="margin:0;">デッキは空です。下の全カード一覧から「＋」で追加してください。</p>';
+    return;
+  }
+  box.innerHTML = inDeck.map(id => {
+    const d = editState.cards[id];
+    const cnt = editState.counts[id] || 0;
+    return `<div class="deck-row">
+      <span class="ed-ic">${esc(d.icon)}</span><span class="deck-nm">${esc(d.name)}</span>
+      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : 'スペル'}</span>
+      <span class="ed-deck">デッキ <button type="button" class="step" data-dec="${esc(id)}">−</button><span class="cnt" data-count-for="${esc(id)}">${cnt}</span><button type="button" class="step" data-inc="${esc(id)}">＋</button> 枚</span>
+    </div>`;
+  }).join('');
+}
 function renderEditor() {
   if (!editState) return;
   const html = editorOrder().map(id => {
@@ -1302,7 +1421,7 @@ function renderEditor() {
     const head = `<div class="ed-head">
       <span class="ed-ic">${esc(d.icon)}</span><span class="ed-nm">${esc(d.name)}</span>
       <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : 'スペル'}</span>
-      <span class="ed-deck">デッキ <button type="button" class="step" data-dec="${esc(id)}">−</button><span class="cnt" id="edcount-${esc(id)}">${cnt}</span><button type="button" class="step" data-inc="${esc(id)}">＋</button> 枚</span>
+      <span class="ed-deck">デッキ <button type="button" class="step" data-dec="${esc(id)}">−</button><span class="cnt" id="edcount-${esc(id)}" data-count-for="${esc(id)}">${cnt}</span><button type="button" class="step" data-inc="${esc(id)}">＋</button> 枚</span>
     </div>`;
     const base = `<div class="ed-grid">
       <label>名前<input type="text" id="edf-${esc(id)}-name" value="${esc(d.name)}" maxlength="24"></label>
@@ -1317,7 +1436,7 @@ function renderEditor() {
       <label>体力（1〜20）<input type="number" id="edf-${esc(id)}-hp" value="${d.hp}" min="1" max="20"></label>
       <label class="chk"><input type="checkbox" id="edf-${esc(id)}-ward"${d.ward ? ' checked' : ''}> 守護</label>
       <label class="chk"><input type="checkbox" id="edf-${esc(id)}-rush"${d.rush ? ' checked' : ''}> 疾走</label>
-      ${fxRowsHtml(id, 'ff', 'ファンファーレ（出たとき）― 効果は複数付けられます。数値はマイナスも可（意味が反転します）', FX_KIND_FOLLOWER)}
+      ${fxRowsHtml(id, 'ff', 'ファンファーレ（出たとき）― 効果は複数付けられます。数値はマイナスも可（意味が反転します）。「付与」は場の自分のフォロワーにラストワードを追加します', FX_KIND_FANFARE)}
       ${fxRowsHtml(id, 'lw', 'ラストワード（倒れたとき）― 効果は複数付けられます。数値はマイナスも可', FX_KIND_FOLLOWER)}`;
     } else {
       extra = fxRowsHtml(id, 'fx', '効果 ― 複数付けられます。数値はマイナスも可（ダメージ↔回復など意味が反転）。2つ目の数値は「強化・弱体化」の体力分です', FX_KIND_SPELL);
@@ -1331,6 +1450,7 @@ function renderEditor() {
   $('editor-list').innerHTML = html;
   const kindsEl = $('editor-kinds');
   if (kindsEl) kindsEl.textContent = `カード全${Object.keys(editState.cards).length}種（最大${L_MAX_KINDS}種）`;
+  refreshDeckSection();
   updateDeckSummary();
 }
 function readEditorCards() {
@@ -1348,6 +1468,8 @@ function readEditorCards() {
           kind: v(`${slot}-${i}-kind`),
           val: v(`${slot}-${i}-val`),
           val2: v(`${slot}-${i}-val2`),
+          gkind: v(`${slot}-${i}-gkind`),
+          gval: v(`${slot}-${i}-gval`),
         });
       }
       return rows;
@@ -1470,6 +1592,8 @@ function deckProblems() {
 function updateDeckSummary() {
   if (!editState) return;
   $('deck-total').textContent = `デッキ合計 ${deckTotalCount()} / 30枚`;
+  const secTotal = $('deck-sec-total');
+  if (secTotal) secTotal.textContent = deckTotalCount();
   const probs = deckProblems();
   const msg = $('deck-msg');
   if (probs.length) { msg.textContent = probs.join('／'); msg.className = 'deck-msg-bad'; }
@@ -1609,7 +1733,7 @@ $('editor-file').addEventListener('change', (e) => {
   r.onload = () => importEditorData(String(r.result || ''));
   r.readAsText(f);
 });
-$('editor-list').addEventListener('click', (e) => {
+function onEditorClick(e) {
   if (!editState || !e.target || !e.target.dataset) return;
   if (e.target.dataset.addfx) { addFxRow(e.target.dataset.addfx, e.target.dataset.slot); return; }
   if (e.target.dataset.delfx) { removeFxRow(e.target.dataset.delfx, e.target.dataset.slot, parseInt(e.target.dataset.idx, 10)); return; }
@@ -1621,9 +1745,19 @@ $('editor-list').addEventListener('click', (e) => {
   const now = editState.counts[id] || 0;
   const next = incId ? Math.min(L_MAX_COPIES, now + 1) : Math.max(0, now - 1);
   editState.counts[id] = next;
+  // 上部デッキ欄と下部一覧の両方の枚数表示をそろえ、上部欄の出入りも反映する
+  document.querySelectorAll(`[data-count-for="${id}"]`).forEach(s => { s.textContent = next; });
   const span = document.getElementById(`edcount-${id}`);
   if (span) span.textContent = next;
+  refreshDeckSection();
   updateDeckSummary();
+}
+$('editor-list').addEventListener('click', onEditorClick);
+$('editor-deck-list').addEventListener('click', onEditorClick);
+// 効果の種類を「付与」に切り替えたら、付与先の入力欄を出すために再描画する
+$('editor-list').addEventListener('change', (e) => {
+  if (!editState || !e.target || !e.target.id) return;
+  if (/-kind$/.test(e.target.id)) { syncEditorInputs(); renderEditor(); }
 });
 const openRules = () => $('overlay-rules').classList.remove('hidden');
 $('btn-rules-top').onclick = openRules;
@@ -1641,8 +1775,17 @@ window.__MBTEST__ = {
   setDeckCount: (id, n) => { if (editState) { editState.counts[id] = n; updateDeckSummary(); } },
   deckProblems, saveEditor, importEditorData, resetEditor,
   createCard, duplicateCard, deleteCard, genCustomId,
-  addFxRow, removeFxRow, describeFxL, describeCardL,
+  addFxRow, removeFxRow, describeFxL, describeCardL, refreshDeckSection, isTargetOptionalL,
   getFxRows: (id, slot) => { syncEditorInputs(); return fxSlotRows(id, slot); },
+  // CPU対戦用ローカルエンジンの直接検証フック
+  localNewGame: (rawLoadout) => {
+    const g = LG_newGame('あなた', rawLoadout || null);
+    LG_startGame(g, 'CPU', null, 0);
+    return g;
+  },
+  localPlay: (g, pi, handIndex, target) => LG_playCard(g, pi, handIndex, target || null),
+  localAttack: (g, pi, uid, target) => LG_attack(g, pi, uid, target),
+  localView: (g, pi) => LG_viewFor(g, pi),
 };
 </script>
 </body>

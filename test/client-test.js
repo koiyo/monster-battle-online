@@ -416,6 +416,99 @@ const PORT = 3469;
     check('マイナス効果：説明文では回復に反転する',
       L2.T.describeFxL({ dmgLeader: -3 }).some(t => t.includes('回復')));
 
+    // --- デッキ欄レイアウト：上部にデッキ内カード、下部に全カード ---
+    const N2 = loadPage(PORT);
+    N2.T.openEditor();
+    check('レイアウト：上部のデッキ欄にデッキ内カードだけが並ぶ（スライム・ドラゴンが見える）',
+      N2.doc.getElementById('editor-deck-list').innerHTML.includes('スライム') &&
+      N2.doc.getElementById('editor-deck-list').innerHTML.includes('ドラゴン'));
+    check('レイアウト：デッキ欄の合計表示が30枚になっている',
+      N2.doc.getElementById('deck-sec-total').textContent === '30',
+      N2.doc.getElementById('deck-sec-total').textContent);
+    N2.T.setDeckCount('dragon', 0);
+    N2.T.refreshDeckSection();
+    check('レイアウト：デッキから外したカードは上部のデッキ欄から消える',
+      !N2.doc.getElementById('editor-deck-list').innerHTML.includes('ドラゴン') &&
+      N2.doc.getElementById('editor-deck-list').innerHTML.includes('スライム'));
+    check('レイアウト：外したカードも下部の全カード一覧には残る',
+      N2.doc.getElementById('editor-list').innerHTML.includes('ドラゴン'));
+    check('レイアウト：デッキ欄の合計表示も連動する（30→29）',
+      N2.doc.getElementById('deck-sec-total').textContent === '29',
+      N2.doc.getElementById('deck-sec-total').textContent);
+
+    // --- 召喚数値：編集画面で「出る数」を設定して保存できる ---
+    const O2 = loadPage(PORT);
+    O2.T.openEditor();
+    const treantRows = O2.T.getFxRows('treant', 'lw');
+    check('召喚数値：トレントのラストワード行は summon で数値が1（1体）',
+      treantRows.length === 1 && treantRows[0].kind === 'summon' && Number(treantRows[0].val) === 1,
+      JSON.stringify(treantRows));
+    O2.doc.getElementById('edf-treant-lw-0-val').value = '3';
+    check('召喚数値：出る数を3に変えて保存すると、保存データの summon が3になる',
+      O2.T.saveEditor() === true && O2.T.loadSavedRaw().cards.treant.lastwords.summon === 3,
+      JSON.stringify(O2.T.loadSavedRaw().cards.treant.lastwords));
+    check('召喚数値：クライアント側サニタイズでも数が保持される',
+      O2.T.sanitizeCardSetL(O2.T.loadSavedRaw().cards).treant.lastwords.summon === 3);
+    check('召喚数値：説明文が「3体出す」になる',
+      O2.T.describeFxL({ summon: 3 }).some(t => t.includes('ミニスライムを3体出す')));
+
+    // --- 付与：編集画面で付与効果を作って保存できる ---
+    const P2 = loadPage(PORT);
+    P2.T.openEditor();
+    check('付与：スペルに付与の行を追加できる',
+      P2.T.addFxRow('heal', 'fx', 'grantLastwords') === true);
+    const healRows = P2.T.getFxRows('heal', 'fx');
+    const grantRow = healRows.find(r => r.kind === 'grantLastwords');
+    check('付与：追加した行は付与（初期の内側はリーダーダメージ1）',
+      !!grantRow && grantRow.gkind === 'dmgLeader' && Number(grantRow.gval) === 1,
+      JSON.stringify(healRows));
+    const gIdx = healRows.indexOf(grantRow);
+    P2.doc.getElementById(`edf-heal-fx-${gIdx}-gkind`).value = 'draw';
+    P2.doc.getElementById(`edf-heal-fx-${gIdx}-gval`).value = '2';
+    check('付与：付与内容（ドロー2）を変えて保存できる',
+      P2.T.saveEditor() === true &&
+      P2.T.loadSavedRaw().cards.heal.fx.grantLastwords.draw === 2,
+      JSON.stringify(P2.T.loadSavedRaw().cards.heal.fx));
+    check('付与：保存データでは対象が自軍（own）・対象任意に決まる',
+      P2.T.resolveLoadoutL(P2.T.loadSavedRaw()).cards.heal.needsTarget === 'own' &&
+      P2.T.isTargetOptionalL(P2.T.resolveLoadoutL(P2.T.loadSavedRaw()).cards.heal) === true);
+    check('付与：ファンファーレにも付与を付けられる',
+      P2.T.addFxRow('fairy', 'ff', 'grantLastwords') === true &&
+      P2.T.saveEditor() === true &&
+      !!P2.T.loadSavedRaw().cards.fairy.fanfare.grantLastwords);
+    check('付与：ラストワード欄に無理に入れても保存時に落とされる（対象を選べないため）',
+      P2.T.addFxRow('skeleton', 'lw', 'grantLastwords') === true &&
+      P2.T.saveEditor() === true &&
+      !P2.T.loadSavedRaw().cards.skeleton.lastwords.grantLastwords);
+
+    // --- 付与：CPU対戦用ローカルエンジンでも発動する ---
+    {
+      const src = JSON.parse(JSON.stringify(P2.T.resolveLoadoutL(null).cards));
+      delete src.slime_token;
+      src['gspell'] = { type: 'spell', name: '付与スペル', icon: '🎁', color: '#336699', cost: 1, fx: { grantLastwords: { summon: 2 } }, text: '' };
+      const deckSrc = ['slime', 'goblin', 'wolf', 'knight', 'fairy', 'skeleton', 'assassin', 'mage', 'treant', 'unicorn']
+        .flatMap(id => [id, id, id]);
+      const g = P2.T.localNewGame({ cards: src, deck: deckSrc });
+      const me = g.players[0];
+      me.energy = 10;
+      const wolf = { uid: 777001, defId: 'wolf', atk: 3, hp: 2, maxHp: 2, sick: false, attacked: false, granted: [] };
+      me.field.push(wolf);
+      me.hand = [{ uid: 777002, defId: 'gspell' }];
+      const rp = P2.T.localPlay(g, 0, 0, { side: 'own', uid: 777001 });
+      check('付与（ローカル）：スペルで自軍フォロワーに付与できる',
+        !rp.error && wolf.granted.length === 1 && wolf.granted[0].summon === 2, rp.error || '');
+      const view = P2.T.localView(g, 0);
+      check('付与（ローカル）：場の表示に付与ラストワードが出る',
+        view.me.field[0].fxText.some(t => t.includes('付与')) && view.me.field[0].grantedCount === 1,
+        JSON.stringify(view.me.field[0].fxText));
+      const golem = { uid: 777003, defId: 'golem', atk: 3, hp: 5, maxHp: 5, sick: false, attacked: false, granted: [] };
+      g.players[1].field.push(golem);
+      const ra = P2.T.localAttack(g, 0, 777001, { type: 'follower', uid: 777003 });
+      check('付与（ローカル）：付与したフォロワーが倒れるとミニスライムが2体出る',
+        !ra.error && me.field.filter(f => f.defId === 'slime_token').length === 2,
+        me.field.map(f => f.defId).join(','));
+    }
+
     // --- ツールチップ・先攻表示（対戦画面） ---
     const M2 = loadPage(PORT);
     M2.doc.getElementById('btn-mode-cpu').click();
