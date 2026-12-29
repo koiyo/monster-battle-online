@@ -323,6 +323,18 @@
   </div>
 </div>
 
+<!-- 選択（効果の選択・手札選択） -->
+<div class="overlay hidden" id="overlay-choice">
+  <div class="box">
+    <h2 id="choice-title">選んでください</h2>
+    <div id="choice-options" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;text-align:left;"></div>
+    <div class="btnrow">
+      <button type="button" class="btn primary" id="btn-choice-ok">決定</button>
+      <button type="button" class="btn" id="btn-choice-cancel">キャンセル</button>
+    </div>
+  </div>
+</div>
+
 <!-- 結果 -->
 <div class="overlay hidden" id="overlay-result">
   <div class="box">
@@ -383,6 +395,7 @@ const resolveLoadoutL = resolveLoadout, sameCardL = sameCard;
 const describeFxL = describeFx, describeCardL = describeCard, isTargetOptionalL = isTargetOptional;
 const LG_newGame = newGame, LG_startGame = startGame, LG_playCard = playCard;
 const LG_attack = attack, LG_endTurn = endTurn, LG_surrender = surrender, LG_restart = restart;
+const LG_resolveChoice = resolveChoice, LG_effCost = effCost;
 function LG_viewFor(g, pi) {
   const v = viewFor(g, pi);
   v.foeJoined = g.players.length > 1; v.foeConnected = true;
@@ -437,6 +450,64 @@ function savedDeckLabel() {
 function refreshLobbyDeckNote() { $('lobby-deck-note').textContent = savedDeckLabel(); }
 
 // ---- アクションのディスパッチ（モードで送信先を切り替え） ----
+// ---- 選択モーダル（効果の選択・手札選択） ----
+let choiceState = null;
+function showChoiceModal(title, labels, pick, onDone, allowCancel) {
+  choiceState = { labels, pick, onDone, selected: new Set() };
+  $('choice-title').textContent = title;
+  $('btn-choice-cancel').style.display = allowCancel === false ? 'none' : '';
+  renderChoiceOptions();
+  $('overlay-choice').classList.remove('hidden');
+}
+function renderChoiceOptions() {
+  const cs = choiceState;
+  $('choice-options').innerHTML = cs.labels.map((label, i) =>
+    `<button type="button" class="btn${cs.selected.has(i) ? ' primary' : ''}" data-choice="${i}" style="text-align:left;">${cs.selected.has(i) ? '✓ ' : ''}${esc(label)}</button>`).join('');
+  document.querySelectorAll('#choice-options [data-choice]').forEach(el => {
+    el.onclick = () => {
+      const i = parseInt(el.dataset.choice, 10);
+      if (cs.selected.has(i)) cs.selected.delete(i);
+      else {
+        if (cs.pick.max != null && cs.selected.size >= cs.pick.max) { toast(`${cs.pick.max}つまで選べます`); return; }
+        cs.selected.add(i);
+      }
+      renderChoiceOptions();
+    };
+  });
+  $('btn-choice-ok').disabled = cs.selected.size < cs.pick.min;
+}
+function closeChoiceModal() {
+  $('overlay-choice').classList.add('hidden');
+  choiceState = null;
+}
+function doChoice(index, uids) {
+  if (mode === 'online') { wsSend({ type: 'choice', index, uids: uids || null }); }
+  else {
+    const r = LG_resolveChoice(lg, 0, index, uids || null);
+    if (r && r.error) toast(r.error);
+    afterLocal();
+    if (lg && lg.phase === 'playing' && lg.turn === 1) scheduleAi();
+  }
+}
+let pendingShownKey = '';
+function maybeShowPendingChoice(st) {
+  if (!st.pendingChoice || st.phase !== 'playing') { pendingShownKey = ''; return; }
+  const key = `${st.turnCount}-${st.pendingChoice.kind}-${st.me.hand.length}-${st.me.deckCount}`;
+  if (pendingShownKey === key) return;
+  pendingShownKey = key;
+  if (st.pendingChoice.kind === 'tenshi') {
+    showChoiceModal('天使の選択（1つ選ぶ）',
+      ['自分の山札を2枚墓地へ送る', '自分のモンスター1体を破壊し、相手モンスターにランダム+2/+2を2回'],
+      { min: 1, max: 1 }, (idxs) => doChoice(idxs[0], null), false);
+  } else {
+    const n = Math.min(st.pendingChoice.n, st.me.hand.length);
+    const labels = st.me.hand.map(c => `${c.icon} ${c.name}（コスト${c.cost}）`);
+    showChoiceModal(st.pendingChoice.kind === 'returnToDeck' ? `手札から${n}枚山札に戻す` : `手札から${n}枚捨てる`,
+      labels, { min: n, max: n },
+      (idxs) => doChoice(0, idxs.map(i => st.me.hand[i].uid)), false);
+  }
+}
+
 function doPlay(handIndex, target) {
   clearSel();
   if (mode === 'online') { wsSend({ type: 'play', handIndex, target: target || null }); }
@@ -550,10 +621,10 @@ function render() {
     $('foe-hpfill').style.width = Math.max(0, st.foe.hp / st.foe.maxhp * 100) + '%';
     $('foe-hpbar').classList.toggle('low', st.foe.hp <= 6);
     $('foe-hptext').textContent = `HP ${st.foe.hp} / ${st.foe.maxhp}　エネルギー ${st.foe.energy}/${st.foe.maxEnergy}`;
-    $('foe-deck').textContent = `山札 ${st.foe.deckCount}枚`;
+    $('foe-deck').textContent = `山札 ${st.foe.deckCount}枚` + (st.foe.fieldCard ? `　フィールド：${st.foe.fieldCard.icon}${st.foe.fieldCard.name}` : '');
     $('foe-handbacks').innerHTML = Array.from({ length: st.foe.handCount }, () => '<div class="cardback"></div>').join('');
     $('foe-field').innerHTML = fieldHtml(st.foe.field, 'foe');
-    const foePanelTargetable = sel && sel.kind === 'attacker' && st.foe.field.every(f => !f.ward);
+    const foePanelTargetable = (sel && sel.kind === 'attacker' && st.foe.field.every(f => !f.ward)) || (sel && sel.kind === 'spell' && sel.needsTarget === 'foeOrLeader');
     $('panel-foe').classList.toggle('targetable', !!foePanelTargetable);
   }
   // 自分
@@ -563,7 +634,7 @@ function render() {
   $('me-hpfill').style.width = Math.max(0, st.me.hp / st.me.maxhp * 100) + '%';
   $('me-hpbar').classList.toggle('low', st.me.hp <= 6);
   $('me-hptext').textContent = `HP ${st.me.hp} / ${st.me.maxhp}`;
-  $('me-deck').textContent = `山札 ${st.me.deckCount}枚　場 ${st.me.field.length}/5`;
+  $('me-deck').textContent = `山札 ${st.me.deckCount}枚　場 ${st.me.field.length}/5` + (st.me.fieldCard ? `　フィールド：${st.me.fieldCard.icon}${st.me.fieldCard.name}` : '');
   $('crystals').innerHTML = Array.from({ length: st.me.maxEnergy }, (_, i) => `<div class="cry${i < st.me.energy ? ' on' : ''}"></div>`).join('');
   $('energy-num').textContent = `エネルギー ${st.me.energy}/${st.me.maxEnergy}`;
   $('my-field').innerHTML = fieldHtml(st.me.field, 'me');
@@ -580,7 +651,7 @@ function render() {
     const playable = st.isMyTurn && c.cost <= st.me.energy && (c.type !== 'follower' || st.me.field.length < 5);
     const kw = c.type === 'follower'
       ? [c.ward ? '<span class="kw" style="background:var(--ward)">守護</span>' : '', c.rush ? '<span class="kw" style="background:var(--rush)">疾走</span>' : ''].join(' ')
-      : '<span class="kw" style="background:#666">スペル</span>';
+      : (c.type === 'field' ? '<span class="kw" style="background:#2e7d6b">フィールド</span>' : '<span class="kw" style="background:#666">スペル</span>');
     const stats = c.type === 'follower' ? `<div class="st"><span class="a">⚔${c.atk}</span> <span class="h">❤${c.hp}</span> ${kw}</div>` : `<div class="st">${kw}</div>`;
     return `<div class="card${playable ? ' playable' : ''}${!playable ? ' disabled' : ''}${sel && sel.kind === 'spell' && sel.handIndex === i ? ' selected' : ''}" data-hand="${i}" data-tip="${esc(tipTextFor(c))}" style="border-top:5px solid ${c.color};">
       <span class="cost">${c.cost}</span><span class="ic">${c.icon}</span>
@@ -590,7 +661,7 @@ function render() {
   // ヒント
   let hint = '';
   if (sel && sel.kind === 'attacker') hint = '攻撃対象を選んでください（相手フォロワーか相手リーダー）';
-  else if (sel && sel.kind === 'spell') hint = (sel.needsTarget === 'foe' ? '対象の相手フォロワーを選んでください' : sel.needsTarget === 'any' ? '対象のフォロワーを選んでください（自分・相手どちらでも）' : '対象の自分のフォロワーを選んでください') + (sel.optional ? '（もう一度カードをタップすると対象なしで使用）' : '');
+  else if (sel && sel.kind === 'spell') hint = (sel.needsTarget === 'foe' ? '対象の相手モンスターを選んでください' : sel.needsTarget === 'foeOrLeader' ? '対象の相手モンスターか相手リーダーを選んでください' : sel.needsTarget === 'any' ? '対象のモンスターを選んでください（自分・相手どちらでも）' : '対象の自分のモンスターを選んでください') + (sel.optional ? '（もう一度カードをタップすると対象なしで使用）' : '');
   else if (st.isMyTurn && st.phase === 'playing') hint = '緑の枠のフォロワーは攻撃できます。カードをタップで使用。';
   $('hintbar').textContent = hint;
   $('btn-cancel-sel').classList.toggle('hidden', !sel);
@@ -615,6 +686,7 @@ function render() {
     $('overlay-result').classList.remove('hidden');
   }
   if (st.phase !== 'over') { resultShown = false; $('overlay-result').classList.add('hidden'); }
+  maybeShowPendingChoice(st);
 }
 
 function bindBattleClicks() {
@@ -633,29 +705,59 @@ function bindBattleClicks() {
   $('panel-foe').onclick = (e) => {
     if (e.target.closest('.minion')) return;
     if (sel && sel.kind === 'attacker') doAttack(sel.uid, { type: 'leader' });
+    else if (sel && sel.kind === 'spell' && sel.needsTarget === 'foeOrLeader') {
+      doPlay(sel.handIndex, Object.assign({}, sel.extra || {}, { side: 'leader' }));
+    }
   };
 }
 function onHandClick(i) {
   if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
   if (!cur || !cur.isMyTurn || cur.phase !== 'playing') return;
+  if (cur.pendingChoice) { toast('先に選択をしてください'); return; }
   const c = cur.me.hand[i];
   if (!c) return;
   if (c.cost > cur.me.energy) { toast('エネルギーが足りません'); return; }
   if (c.type === 'follower' && cur.me.field.length >= 5) { toast('場が満員です（最大5体）'); return; }
-  if (c.needsTarget) {
-    // 選択中の同じカードをもう一度タップ → 対象なしで使用（付与など対象が任意のカードだけ）
-    if (sel && sel.kind === 'spell' && sel.handIndex === i && c.targetOptional) { doPlay(i, null); return; }
-    const hasTarget = c.needsTarget === 'foe' ? cur.foe.field.length > 0 : c.needsTarget === 'any' ? (cur.me.field.length + cur.foe.field.length) > 0 : cur.me.field.length > 0;
-    if (!hasTarget) {
-      // 対象が任意のカード（付与など）は、対象がいなくてもそのまま使える
-      if (c.targetOptional) { doPlay(i, null); return; }
-      toast('対象のフォロワーがいません'); return;
+  // 選択中の同じカードをもう一度タップ → 対象なしで使用（対象が任意のカードだけ）
+  if (sel && sel.kind === 'spell' && sel.handIndex === i && c.targetOptional) {
+    doPlay(i, sel.extra && Object.keys(sel.extra).length ? sel.extra : null); return;
+  }
+  const proceed = (extra) => {
+    if (c.needsTarget) {
+      const hasTarget = c.needsTarget === 'foe' ? cur.foe.field.length > 0
+        : c.needsTarget === 'foeOrLeader' ? true
+        : c.needsTarget === 'any' ? (cur.me.field.length + cur.foe.field.length) > 0
+        : cur.me.field.length > 0;
+      if (!hasTarget) {
+        if (c.targetOptional) { doPlay(i, Object.keys(extra).length ? extra : null); return; }
+        toast('対象のモンスターがいません'); return;
+      }
+      sel = { kind: 'spell', handIndex: i, needsTarget: c.needsTarget, optional: !!c.targetOptional, extra };
+      render();
+      return;
     }
-    sel = { kind: 'spell', handIndex: i, needsTarget: c.needsTarget, optional: !!c.targetOptional };
-    render();
+    doPlay(i, Object.keys(extra).length ? extra : null);
+  };
+  const afterChoose = (extra) => {
+    if (c.discardChoice) {
+      const others = cur.me.hand.map((x, xi) => ({ x, xi })).filter(({ xi }) => xi !== i);
+      const labels = others.map(({ x }) => `${x.icon} ${x.name}（コスト${x.cost}）`);
+      const title = c.discardChoice.returnToDeck
+        ? `手札を${c.discardChoice.max}枚まで山札に戻す` : '捨てる手札を選ぶ';
+      showChoiceModal(title, labels,
+        { min: Math.min(c.discardChoice.min, others.length), max: c.discardChoice.max },
+        (idxs) => { extra.discardUids = idxs.map(k => others[k].x.uid); proceed(extra); });
+      return;
+    }
+    proceed(extra);
+  };
+  if (c.choose) {
+    showChoiceModal(`${c.name}：${c.choose.pick}つ選ぶ`, c.choose.options,
+      { min: c.choose.pick, max: c.choose.pick },
+      (idxs) => afterChoose({ choices: idxs }));
     return;
   }
-  doPlay(i, null);
+  afterChoose({});
 }
 function onMinionClick(side, uid) {
   if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
@@ -668,10 +770,11 @@ function onMinionClick(side, uid) {
     return;
   }
   if (sel && sel.kind === 'spell') {
-    if (sel.needsTarget === 'foe' && side === 'foe') { doPlay(sel.handIndex, { side: 'foe', uid }); return; }
-    if (sel.needsTarget === 'own' && side === 'me') { doPlay(sel.handIndex, { side: 'own', uid }); return; }
-    if (sel.needsTarget === 'any') { doPlay(sel.handIndex, { side: side === 'foe' ? 'foe' : 'own', uid }); return; }
-    toast(sel.needsTarget === 'foe' ? '相手のフォロワーを選んでください' : '自分のフォロワーを選んでください');
+    const extra = sel.extra || {};
+    if ((sel.needsTarget === 'foe' || sel.needsTarget === 'foeOrLeader') && side === 'foe') { doPlay(sel.handIndex, Object.assign({}, extra, { side: 'foe', uid })); return; }
+    if (sel.needsTarget === 'own' && side === 'me') { doPlay(sel.handIndex, Object.assign({}, extra, { side: 'own', uid })); return; }
+    if (sel.needsTarget === 'any') { doPlay(sel.handIndex, Object.assign({}, extra, { side: side === 'foe' ? 'foe' : 'own', uid })); return; }
+    toast(sel.needsTarget === 'own' ? '自分のモンスターを選んでください' : '相手のモンスターを選んでください');
     return;
   }
   if (side === 'me' && cur.isMyTurn) {
@@ -694,10 +797,25 @@ function aiStep() {
   if (mode !== 'cpu' || !lg || lg.phase !== 'playing' || lg.turn !== 1) return;
   const me = lg.players[1], foe = lg.players[0];
   const myDef = (c) => me.cards[c.defId];
-  const affordable = (c) => myDef(c).cost <= me.energy;
+  const affordable = (c) => LG_effCost(me, c) <= me.energy;
+  if (lg.pendingChoice && lg.pendingChoice.pi === 1) {
+    LG_resolveChoice(lg, 1, 0, null);
+    afterLocal();
+    return scheduleAi();
+  }
   // 1) フォロワーを出す（コスト高い順）
   let idx = -1, best = -1;
   me.hand.forEach((c, i) => { const d = myDef(c); if (d.type === 'follower' && affordable(c) && d.cost > best && me.field.length < 5) { best = d.cost; idx = i; } });
+  if (idx >= 0) {
+    const d = myDef(me.hand[idx]);
+    let target = null;
+    if ((d.needsTarget === 'foe' || d.needsTarget === 'foeOrLeader') && foe.field.length) {
+      target = { side: 'foe', uid: foe.field.reduce((a, b) => (b.atk > a.atk ? b : a)).uid };
+    } else if (d.needsTarget === 'foeOrLeader') target = { side: 'leader' };
+    LG_playCard(lg, 1, idx, target); afterLocal(); return scheduleAi();
+  }
+  // 1.5) フィールドカードを出す
+  idx = me.hand.findIndex(c => myDef(c).type === 'field' && affordable(c) && !me.fieldCard);
   if (idx >= 0) { LG_playCard(lg, 1, idx, null); afterLocal(); return scheduleAi(); }
   // 2) 除去スペル（守護を優先、次に攻撃力の高い相手）
   const pickTarget = (maxHp) => {
@@ -1002,7 +1120,7 @@ function refreshDeckSection() {
     const cnt = editState.counts[id] || 0;
     return `<div class="deck-row">
       <span class="ed-ic">${esc(d.icon)}</span><span class="deck-nm">${esc(d.name)}</span>
-      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : 'スペル'}</span>
+      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : d.type === 'field' ? 'フィールド' : 'スペル'}</span>
       <span class="ed-deck">デッキ <button type="button" class="step" data-dec="${esc(id)}">−</button><span class="cnt" data-count-for="${esc(id)}">${cnt}</span><button type="button" class="step" data-inc="${esc(id)}">＋</button> 枚</span>
     </div>`;
   }).join('');
@@ -1025,7 +1143,7 @@ function renderEditor() {
     const cnt = editState.counts[id] || 0;
     const head = `<div class="ed-head">
       <span class="ed-ic">${esc(d.icon)}</span><span class="ed-nm">${esc(d.name)}</span>
-      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : 'スペル'}</span>
+      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : d.type === 'field' ? 'フィールド' : 'スペル'}</span>
       ${d.attr ? `<span class="f-tag">${d.attr}</span>` : ''}
       <span class="ed-deck">デッキ <button type="button" class="step" data-dec="${esc(id)}">−</button><span class="cnt" id="edcount-${esc(id)}" data-count-for="${esc(id)}">${cnt}</span><button type="button" class="step" data-inc="${esc(id)}">＋</button> 枚</span>
     </div>`;
@@ -1310,7 +1428,7 @@ function renderNazoList() {
   const ids = Object.keys(cards).filter(id => nazoFilter === 'all' || cards[id].attr === nazoFilter);
   $('nazo-list').innerHTML = ids.map(id => {
     const d = cards[id];
-    const stats = d.type === 'follower' ? `⚔${d.atk} ❤${d.hp}` : 'スペル';
+    const stats = d.type === 'follower' ? `⚔${d.atk} ❤${d.hp}` : d.type === 'field' ? 'フィールド' : 'スペル';
     const owned = editState && editState.cards[id] ? '（取り込み済み）' : '';
     return `<div class="deck-row" style="align-items:flex-start;">
       <span class="ed-ic">${esc(d.icon)}</span>
@@ -1442,7 +1560,7 @@ function renderSharedList() {
     const stats = d.type === 'follower' ? `コスト${d.cost}　攻撃${d.atk} / 体力${d.hp}` : `コスト${d.cost}`;
     return `<div class="shared-card" style="border-top-color:${esc(d.color)};">
       <div class="sc-head"><span class="sc-ic">${esc(d.icon)}</span><span class="sc-nm">${esc(d.name)}</span>
-      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : 'スペル'}</span>${sc.mine ? '<span class="f-tag">自分のカード</span>' : ''}</div>
+      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : d.type === 'field' ? 'フィールド' : 'スペル'}</span>${sc.mine ? '<span class="f-tag">自分のカード</span>' : ''}</div>
       <div class="sc-meta">${esc(stats)}<br>作成者：${esc(sc.author)}</div>
       ${fx.length ? `<div class="sc-fx">${fx.map(esc).join('<br>')}</div>` : ''}
       ${d.text ? `<div class="sc-meta">${esc(d.text)}</div>` : ''}
@@ -1541,6 +1659,14 @@ $('btn-forget-room').onclick = () => {
 };
 $('btn-endturn').onclick = () => doEndTurn();
 $('btn-cancel-sel').onclick = () => { clearSel(); render(); };
+$('btn-choice-ok').onclick = () => {
+  if (!choiceState) return;
+  const idxs = [...choiceState.selected].sort((a, b) => a - b);
+  const onDone = choiceState.onDone;
+  closeChoiceModal();
+  onDone(idxs);
+};
+$('btn-choice-cancel').onclick = () => closeChoiceModal();
 $('btn-surrender').onclick = () => $('overlay-surrender').classList.remove('hidden');
 $('btn-surrender-no').onclick = () => $('overlay-surrender').classList.add('hidden');
 $('btn-surrender-yes').onclick = () => {

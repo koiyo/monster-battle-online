@@ -121,16 +121,26 @@ const FX_NUM = { // 数値効果: キー -> 絶対値の上限
   drawFoe: 3, healSelf: 10, destroyRandomFoe: 5, destroyOwnRandom: 5,
   bounceRandomFoe: 5, bounceOwnRandom: 5, tapRandomFoe: 5,
   setHpAll: 20, setHpOwnAll: 20, setHpRandomFoe: 20,
+  destroyOwnCountThenDestroyAllFoe: 5, sacrificeOwnDestroyFoe: 5,
+  playLimitFoeNextTurn: 9, grantTempOnAttackLeaderDmgWhite: 10,
+  healWhiteOwn: 10, bounceFoeAtkAtMost: 15, dmgAllOwn: 10, bounceRandomFoeToDeck: 5,
 };
 const FX_BOOL = ['destroyAllFoe', 'destroyAllOther', 'bounceAllFoe', 'bounceAll',
   'bounceOwnAllOther', 'tapAllFoe', 'readyAllOwn', 'rushAllOwn', 'shieldLeader',
-  'discardAllHand', 'readySelf', 'destroyAttacker'];
+  'discardAllHand', 'readySelf', 'destroyAttacker', 'shieldFoeLeader',
+  'copyHighestWhiteInHand', 'beautifulWorld', 'halfManaDmgLeader', 'tapAllOwn',
+  'readyOtherOwn', 'checkmate', 'tonzura', 'promotionBattle', 'bounceOwnSearchSameCost',
+  'drawIfTargetDestroyed', 'bounceOwnTarget', 'bounceTargetToDeck', 'targetAny',
+  'destroySelf', 'bounceOnlyIfDeckOdd',
+  'bounceAllOwnColorTiers', 'bounceTargetMaxCostByHand'];
 const FX_ARR = { // 配列効果: キー -> 各要素の絶対値上限
   dmgRandomFoe: [15, 5], dmgRandomAll: [15, 5], dmgRandomOwn: [15, 5],
   buffAllOwn: [10, 10], buffAllFoe: [10, 10], buffAllOwnTemp: [10, 10],
   buffRandomOwn: [10, 10, 5], buffRandomFoe: [10, 10, 5],
   buffSelf: [10, 10], buffSelfTemp: [10, 10], loot: [5, 5],
   debuffAttacker: [10, 10], debuffCombatTarget: [10, 10],
+  buffSelfByHand: [10, 10], dmgTargetOrLeader: [15, 15], tapBuffTarget: [10, 10],
+  buffOtherOwn: [10, 10],
 };
 function sanitizeFx(raw, kind, allowGrant, depth) {
   depth = depth || 0;
@@ -154,7 +164,7 @@ function sanitizeFx(raw, kind, allowGrant, depth) {
   }
   // summonDefs / addToHand / addToDeck: 埋め込みカード定義（トークン召喚・カード生成）。
   // 再帰の深さは2まで（生成カードがさらに生成する連鎖を制限する）。
-  if (depth < 2) {
+  if (depth < 5) {
     for (const k of ['summonDefs', 'addToHand', 'addToDeck']) {
       if (!Array.isArray(raw[k])) continue;
       const list = [];
@@ -168,11 +178,78 @@ function sanitizeFx(raw, kind, allowGrant, depth) {
       if (list.length) fx[k] = list;
     }
   }
+  // 条件・選択・サーチなどの構造化効果（再帰は深さ制限つき）
+  if (depth < 6) {
+    for (const k of ['ifDeckEven', 'ifDeckOdd', 'delayedFx', 'ifFoeDidntAttack']) {
+      if (raw[k]) { const inner = sanitizeFx(raw[k], kind, allowGrant, depth + 1); if (inner) fx[k] = inner; }
+    }
+    if (raw.ifOwnCountAtLeast && typeof raw.ifOwnCountAtLeast === 'object') {
+      const inner = sanitizeFx(raw.ifOwnCountAtLeast.fx, kind, allowGrant, depth + 1);
+      if (inner) fx.ifOwnCountAtLeast = { n: clampInt(raw.ifOwnCountAtLeast.n, 1, 5, 3), fx: inner };
+    }
+    if (raw.choose && typeof raw.choose === 'object' && Array.isArray(raw.choose.options)) {
+      const options = raw.choose.options.slice(0, 4)
+        .map(o => sanitizeFx(o, kind, false, depth + 1)).filter(Boolean);
+      if (options.length) fx.choose = { pick: clampInt(raw.choose.pick, 1, options.length, 1), options };
+    }
+    if (raw.discardChoice && typeof raw.discardChoice === 'object') {
+      const dc = raw.discardChoice;
+      fx.discardChoice = {
+        min: clampInt(dc.min, 0, 9, 0), max: clampInt(dc.max, 0, 9, 9),
+        returnToDeck: dc.returnToDeck === true, drawSame: dc.drawSame === true,
+      };
+      if (dc.perDiscardFx) {
+        const inner = sanitizeFx(dc.perDiscardFx, kind, false, depth + 1);
+        if (inner) fx.discardChoice.perDiscardFx = inner;
+      }
+      if (fx.discardChoice.max < fx.discardChoice.min) fx.discardChoice.max = fx.discardChoice.min;
+    }
+    if (raw.search && typeof raw.search === 'object') {
+      fx.search = {
+        cost: clampInt(raw.search.cost, 0, 20, 0),
+        name: typeof raw.search.name === 'string' ? raw.search.name.slice(0, 24) : null,
+        to: raw.search.to === 'field' ? 'field' : 'hand',
+        count: clampInt(raw.search.count, 1, 3, 1),
+      };
+    }
+    const colorList = (v) => Array.isArray(v) ? v.filter(a => ATTRS.includes(a)).slice(0, 7) : [];
+    if (raw.bounceOwnSteal && typeof raw.bounceOwnSteal === 'object') {
+      fx.bounceOwnSteal = { bounce: clampInt(raw.bounceOwnSteal.bounce, 0, 5, 2) };
+    }
+    if (raw.bounceOwnBattleIfColor) fx.bounceOwnBattleIfColor = { colors: colorList(raw.bounceOwnBattleIfColor.colors) };
+    if (raw.bounceOwnFoeOrDestroy) fx.bounceOwnFoeOrDestroy = { colors: colorList(raw.bounceOwnFoeOrDestroy.colors) };
+    if (raw.gainUnblockableIfBounceColor) fx.gainUnblockableIfBounceColor = { colors: colorList(raw.gainUnblockableIfBounceColor.colors) };
+    if (raw.grantAbilitiesAllOwn && typeof raw.grantAbilitiesAllOwn === 'object') {
+      const ga = {};
+      if (raw.grantAbilitiesAllOwn.onAttack) ga.onAttack = sanitizeFx(raw.grantAbilitiesAllOwn.onAttack, 'follower', false, depth + 1);
+      if (raw.grantAbilitiesAllOwn.onCombatWin) ga.onCombatWin = sanitizeFx(raw.grantAbilitiesAllOwn.onCombatWin, 'follower', false, depth + 1);
+      if (ga.onAttack || ga.onCombatWin) fx.grantAbilitiesAllOwn = ga;
+    }
+    if (raw.drawThenChoice && typeof raw.drawThenChoice === 'object') {
+      fx.drawThenChoice = {
+        draw: clampInt(raw.drawThenChoice.draw, 0, 5, 0),
+        n: clampInt(raw.drawThenChoice.n, 1, 5, 1),
+        returnToDeck: raw.drawThenChoice.returnToDeck === true,
+      };
+    }
+    if (raw.summonIfBouncedOwn && typeof raw.summonIfBouncedOwn === 'object' && depth < 3) {
+      const def = sanitizeCard(raw.summonIfBouncedOwn.def, null, depth + 1);
+      if (def && def.type === 'follower') {
+        fx.summonIfBouncedOwn = { def, count: clampInt(raw.summonIfBouncedOwn.count, 1, 5, 1) };
+      }
+    }
+    if (raw.bounceTargetMaxCost && typeof raw.bounceTargetMaxCost === 'object') {
+      fx.bounceTargetMaxCost = {
+        even: clampInt(raw.bounceTargetMaxCost.even, 0, 20, 20),
+        odd: clampInt(raw.bounceTargetMaxCost.odd, 0, 20, 20),
+      };
+    }
+  }
   if (allowGrant && raw.grantLastwords) {
     const inner = sanitizeFx(raw.grantLastwords, 'follower', false, depth + 1);
     if (inner) fx.grantLastwords = inner;
   }
-  if (kind === 'spell') {
+  if (kind === 'spell' || allowGrant) {
     const dmgTarget = clampInt(raw.dmgTarget, -15, 15, 0); if (dmgTarget) fx.dmgTarget = dmgTarget;
     if (raw.destroyTarget === true) fx.destroyTarget = true;
     if (raw.bounceTarget === true) fx.bounceTarget = true;
@@ -256,6 +333,46 @@ function describeFx(fx) {
   if (fx.debuffTarget) out.push(`対象の相手フォロワーを${pair(fx.debuffTarget)}`);
   if (fx.buffTarget) out.push(`対象の自分のフォロワーを${pair(fx.buffTarget)}`);
   if (fx.buffTargetTemp) out.push(`このターン、対象の自分のフォロワーを${pair(fx.buffTargetTemp)}`);
+  if (fx.ifDeckEven) out.push(`山札が偶数なら：${describeFx(fx.ifDeckEven).join('、')}`);
+  if (fx.ifDeckOdd) out.push(`山札が奇数なら：${describeFx(fx.ifDeckOdd).join('、')}`);
+  if (fx.ifOwnCountAtLeast) out.push(`自分のモンスターが${fx.ifOwnCountAtLeast.n}体以上なら：${describeFx(fx.ifOwnCountAtLeast.fx).join('、')}`);
+  if (fx.ifFoeDidntAttack) out.push(`相手が攻撃しなかったターンなら：${describeFx(fx.ifFoeDidntAttack).join('、')}`);
+  if (fx.delayedFx) out.push(`次の自分のターン開始時：${describeFx(fx.delayedFx).join('、')}`);
+  if (fx.choose) out.push(`${fx.choose.pick}つ選ぶ：${fx.choose.options.map(o => describeFx(o).join('、')).join(' ／ ')}`);
+  if (fx.discardChoice) out.push(fx.discardChoice.returnToDeck
+    ? `手札を${fx.discardChoice.max}枚まで山札に戻す` : `手札を選んで捨てる`);
+  if (fx.drawThenChoice) out.push(`${fx.drawThenChoice.draw}枚ドローし、手札から${fx.drawThenChoice.n}枚${fx.drawThenChoice.returnToDeck ? '山札に戻す' : '捨てる'}`);
+  if (fx.search) out.push(`山札からコスト${fx.search.cost}のカードを${fx.search.to === 'field' ? '場に出す' : '手札に加える'}`);
+  if (fx.bounceOwnSteal) out.push(`自分の他のモンスター${fx.bounceOwnSteal.bounce}体を手札に戻し、相手モンスター1体のコントロールを得る`);
+  if (fx.bounceOwnBattleIfColor) out.push('自分の他のモンスター1体を手札に戻し、相手モンスター1体を1/1にする（色条件でバトル）');
+  if (fx.bounceOwnFoeOrDestroy) out.push('自分のモンスター1体と相手モンスター1体を手札に戻す（色条件で代わりに破壊）');
+  if (fx.gainUnblockableIfBounceColor) out.push('自分の他のモンスター1体を手札に戻す（色条件でブロックされない）');
+  if (fx.bounceAllOwnColorTiers) out.push('自分のモンスターをすべて手札に戻し、戻した色の数だけ効果を得る');
+  if (fx.destroyOwnCountThenDestroyAllFoe) out.push(`自分のモンスター${fx.destroyOwnCountThenDestroyAllFoe}体を破壊したら、相手モンスターを全て破壊`);
+  if (fx.sacrificeOwnDestroyFoe) out.push(`自分のモンスター1体を破壊し、相手モンスター${fx.sacrificeOwnDestroyFoe}体を破壊`);
+  if (fx.copyHighestWhiteInHand) out.push('手札の最もコストが高い白のカードをコピーする');
+  if (fx.beautifulWorld) out.push('各プレイヤーの体力とモンスターの攻守を山札の枚数にする');
+  if (fx.playLimitFoeNextTurn) out.push(`次の相手のターン、相手は${fx.playLimitFoeNextTurn}枚までしかプレイできない`);
+  if (fx.grantAbilitiesAllOwn) out.push('自分のモンスター全てに能力を付与');
+  if (fx.grantTempOnAttackLeaderDmgWhite) out.push(`このターン、白のモンスターは攻撃時リーダーに${fx.grantTempOnAttackLeaderDmgWhite}ダメージ`);
+  if (fx.halfManaDmgLeader) out.push('マナを半分破壊し、失った分だけ相手リーダーにダメージ');
+  if (fx.buffSelfByHand) out.push(`手札1枚につき${pair(fx.buffSelfByHand)}`);
+  if (fx.dmgTargetOrLeader) out.push(`相手リーダーに${fx.dmgTargetOrLeader[0]}ダメージ／モンスター対象なら${fx.dmgTargetOrLeader[1]}ダメージ`);
+  if (fx.tapBuffTarget) out.push(`自分のモンスター1体をタップし${pair(fx.tapBuffTarget)}`);
+  if (fx.bounceTargetMaxCost) out.push(`コスト${fx.bounceTargetMaxCost.even}以下（山札が奇数なら${fx.bounceTargetMaxCost.odd}以下）のモンスターを山札に戻す`);
+  if (fx.bounceTargetMaxCostByHand) out.push('手札の枚数以下のコストの相手モンスター1体を山札に戻す');
+  if (fx.shieldFoeLeader) out.push('このターン、相手リーダーの体力は減らない');
+  if (fx.tapAllOwn) out.push('自分のモンスターはこのターン攻撃できない');
+  if (fx.readyOtherOwn) out.push('他の自分のモンスターはすぐ攻撃できる');
+  if (fx.buffOtherOwn) out.push(`他の自分のモンスターを${pair(fx.buffOtherOwn)}`);
+  if (fx.healWhiteOwn) out.push(`白のモンスターを${fx.healWhiteOwn}回復`);
+  if (fx.checkmate) out.push('白のモンスターは+3/+0・体力1・交戦時リーダーに2ダメージ');
+  if (fx.tonzura) out.push('自分のモンスター1体を手札に戻し、相手モンスター1体を破壊（色条件でタップ）');
+  if (fx.promotionBattle) out.push('自分の白のモンスターと相手モンスターがバトルし、勝てば+1/+2');
+  if (fx.bounceOwnSearchSameCost) out.push('自分のモンスター1体を山札に戻し、同じコストのモンスターを場に出す');
+  if (fx.bounceFoeAtkAtMost != null) out.push(`攻撃${fx.bounceFoeAtkAtMost}以下のモンスター1体を山札に戻す`);
+  if (fx.bounceOwnTarget) out.push('自分のモンスター1体を手札に戻す');
+  if (fx.bounceTargetToDeck) out.push('相手モンスター1体を山札に戻す');
   return out;
 }
 
@@ -284,8 +401,12 @@ function describeCard(def) {
     for (const t of describeFx(def.onTurnStart)) out.push(`自分のターン開始時：${t}`);
     for (const t of describeFx(def.onTurnEnd)) out.push(`自分のターン終了時：${t}`);
   } else {
+    if (def.type === 'field') out.push('フィールドカード（自分の場に1枚まで）');
     out.push(...describeFx(def.fx));
   }
+  if (def.costReduceByMaxEnergy) out.push('コストはマナ1つにつき1減る');
+  if (def.atkByDeck) out.push('山札の枚数が少ないほど攻撃力が上がる');
+  if (def.auraOppTurnBuff) out.push(`相手のターン中、自分のモンスターは${def.auraOppTurnBuff[0] >= 0 ? '+' : ''}${def.auraOppTurnBuff[0]}/${def.auraOppTurnBuff[1] >= 0 ? '+' : ''}${def.auraOppTurnBuff[1]}`);
   return out;
 }
 
@@ -303,6 +424,7 @@ function firstGrapheme(s) {
 }
 
 const ATTRS = ['赤', '青', '黄', '緑', '黒', '桃', '白'];
+const FIELD_KINDS = ['rainbow', 'paradise', 'seishun', 'makenu', 'tenshi', 'dainidan'];
 const FOLLOWER_FLAGS = ['ward', 'rush', 'rushVsFollower', 'unblockable',
   'cantAttackLeader', 'cantAttackFollower', 'combatImmune', 'doubleAttack', 'returnEndTurn'];
 const TRIGGER_KEYS = ['onAttack', 'onAllyAttack', 'onBlock', 'onCombatWin', 'onTurnStart', 'onTurnEnd'];
@@ -311,7 +433,7 @@ function sanitizeCard(raw, id, depth) {
   depth = depth || 0;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const std = id ? CARDS[id] : null;
-  const type = (raw.type === 'follower' || raw.type === 'spell') ? raw.type
+  const type = (raw.type === 'follower' || raw.type === 'spell' || raw.type === 'field') ? raw.type
     : (std ? std.type : null);
   if (!type) return null;
   const name = typeof raw.name === 'string' ? raw.name.slice(0, 24).trim() : '';
@@ -323,7 +445,7 @@ function sanitizeCard(raw, id, depth) {
     ? raw.color : (std ? std.color : '#777777');
   const text = typeof raw.text === 'string' ? raw.text.slice(0, 160) : '';
   const cost = clampInt(raw.cost, 0, 20, std ? std.cost : 2);
-  const attr = ATTRS.includes(raw.attr) ? raw.attr : null;
+  const attr = (ATTRS.includes(raw.attr) || raw.attr === '全') ? raw.attr : null;
   if (type === 'follower') {
     const def = {
       type, name, icon, color, cost,
@@ -341,18 +463,47 @@ function sanitizeCard(raw, id, depth) {
       const fx = sanitizeFx(raw[k], 'follower', false, depth);
       if (fx) def[k] = fx;
     }
-    // ファンファーレに付与があれば、出すときに対象（自分のフォロワー）を選ぶ
-    if (fanfare && fanfare.grantLastwords) def.needsTarget = 'own';
+    if (raw.costReduceByMaxEnergy === true) def.costReduceByMaxEnergy = true;
+    if (Array.isArray(raw.atkByDeck)) {
+      const tiers = raw.atkByDeck.slice(0, 4)
+        .map(t => [clampInt(t && t[0], 0, 30, 0), clampInt(t && t[1], 0, 15, 0)])
+        .filter(t => t[1] > 0);
+      if (tiers.length) def.atkByDeck = tiers;
+    }
+    if (Array.isArray(raw.auraOppTurnBuff)) {
+      const b = [clampInt(raw.auraOppTurnBuff[0], -10, 10, 0), clampInt(raw.auraOppTurnBuff[1], -10, 10, 0)];
+      if (b[0] || b[1]) def.auraOppTurnBuff = b;
+    }
+    // ファンファーレの対象選択（付与=自軍、ダメージ/弱体化/体力変更=相手、バウンス=どちらか）
+    if (fanfare) {
+      const condFx = fanfare.ifOwnCountAtLeast ? fanfare.ifOwnCountAtLeast.fx : null;
+      if (fanfare.dmgTargetOrLeader || (condFx && condFx.dmgTargetOrLeader)) def.needsTarget = 'foeOrLeader';
+      else if (fanfare.dmgTarget || fanfare.destroyTarget || fanfare.debuffTarget || fanfare.setHpTarget || fanfare.tapTarget ||
+               (condFx && (condFx.dmgTarget || condFx.debuffTarget || condFx.destroyTarget))) def.needsTarget = 'foe';
+      else if (fanfare.bounceTarget) def.needsTarget = 'any';
+      else if (fanfare.grantLastwords || fanfare.buffTarget || fanfare.buffTargetTemp) def.needsTarget = 'own';
+    }
     return def;
   }
-  // スペル
+  // スペル／フィールドカード
   const fx = sanitizeFx(raw.fx, 'spell', true, depth) || {};
   const def = { type, name, icon, color, cost, fx, text };
   if (attr) def.attr = attr;
+  if (raw.costReduceByMaxEnergy === true) def.costReduceByMaxEnergy = true;
+  if (type === 'field' && FIELD_KINDS.includes(raw.fieldKind)) def.fieldKind = raw.fieldKind;
   // 対象要否は効果から決め直す
-  if (fx.dmgTarget || fx.destroyTarget || fx.debuffTarget || fx.setHpTarget || fx.tapTarget) def.needsTarget = 'foe';
-  else if (fx.bounceTarget) def.needsTarget = 'any';
-  else if (fx.buffTarget || fx.buffTargetTemp || fx.grantLastwords) def.needsTarget = 'own';
+  if (fx.targetAny) def.needsTarget = 'any';
+  else if (fx.dmgTargetOrLeader) def.needsTarget = 'foeOrLeader';
+  else if (fx.dmgTarget || fx.destroyTarget || fx.debuffTarget || fx.setHpTarget || fx.tapTarget || fx.promotionBattle || fx.bounceTargetToDeck) def.needsTarget = 'foe';
+  else if (fx.bounceTarget || fx.bounceTargetMaxCost || fx.bounceTargetMaxCostByHand) def.needsTarget = 'any';
+  else if (fx.buffTarget || fx.buffTargetTemp || fx.grantLastwords || fx.sacrificeOwnDestroyFoe || fx.tapBuffTarget || fx.bounceOwnTarget || fx.bounceOwnSearchSameCost) def.needsTarget = 'own';
+  else if (fx.choose) {
+    // 選択肢の中に対象を取るものがあれば対象選択も行う（歩く・斜陽）
+    for (const o of fx.choose.options) {
+      if (o.buffTarget || o.buffTargetTemp) { def.needsTarget = 'own'; break; }
+      if (o.dmgTarget || o.destroyTarget || o.debuffTarget || o.setHpTarget || o.tapTarget) { def.needsTarget = 'foe'; break; }
+    }
+  }
   return def;
 }
 
@@ -473,6 +624,10 @@ function makePlayer(name, loadout) {
     energy: 0, maxEnergy: 0,
     deck: shuffle(lo.deckList.map(makeCard)), hand: [], discard: [],
     field: [], // フォロワー実体 { uid, defId, atk, hp, maxHp, sick, attacked }
+    fieldCard: null, // フィールドカード { uid, defId }（自分の場に1枚まで）
+    delayed: [], // 次の自分のターン開始時に解決する効果
+    playLimit: null, playsThisTurn: 0, // プレイ枚数制限（チェック等）
+    attackedThisTurn: false, attackedLastTurn: false,
   };
 }
 
@@ -486,6 +641,7 @@ function newGame(name1, loadout1) {
     firstPlayer: null, // 対戦開始時にランダムで決まる（0 or 1）
     turnCount: 0,
     winner: null,
+    pendingChoice: null, // { pi, kind } 選択待ち（天使のフィールド効果など）
     lastPlay: null, // { who, name, text }
     log: [],
   };
@@ -545,6 +701,9 @@ function startTurn(g, isFirst) {
   me.maxEnergy = Math.min(MAX_ENERGY_CAP, me.maxEnergy + 1);
   me.energy = me.maxEnergy;
   me.shield = false; // リーダー防御は自分のターン開始で切れる
+  me.playsThisTurn = 0;
+  me.attackedLastTurn = !!me.attackedThisTurn;
+  me.attackedThisTurn = false;
   for (const f of me.field) {
     f.sick = false;
     f.attacksUsed = 0;
@@ -564,9 +723,75 @@ function startTurn(g, isFirst) {
       if (parts.length) addLog(g, `${def.name} のターン開始時： ${parts.join('、')}`);
     }
   }
+  // 遅延効果（アンパッサン等：次の自分のターン開始時）
+  if (me.delayed && me.delayed.length) {
+    const queue = me.delayed.splice(0, me.delayed.length);
+    for (const fx of queue) {
+      const parts = resolveFx(g, g.turn, fx, {});
+      if (parts.length) addLog(g, `${me.name} の遅延効果： ${parts.join('、')}`);
+    }
+  }
+  // フィールドカード：青春（ターン開始時、手札枚数以下の攻撃力の相手モンスターを山札に戻す）
+  if (me.fieldCard) {
+    const fdef = me.cards[me.fieldCard.defId];
+    if (fdef && fdef.fieldKind === 'seishun') {
+      const foeP = g.players[1 - g.turn];
+      const cands = aliveField(foeP).filter(f => effAtk(g, 1 - g.turn, f) <= me.hand.length);
+      if (cands.length) {
+        const t = cands.reduce((a, b) => (effAtk(g, 1 - g.turn, b) > effAtk(g, 1 - g.turn, a) ? b : a));
+        const i = foeP.field.indexOf(t);
+        if (i >= 0) {
+          foeP.field.splice(i, 1);
+          foeP.deck.push({ uid: t.uid, defId: t.defId });
+          addLog(g, `${fdef.name}： ${foeP.cards[t.defId].name} を山札に戻した`);
+        }
+      }
+    }
+  }
+  // フィールドカード：天使（各プレイヤーのターン開始時に選択）
+  const tenshi = g.players.some(p => p.fieldCard && p.cards[p.fieldCard.defId] &&
+    p.cards[p.fieldCard.defId].fieldKind === 'tenshi');
+  if (tenshi && g.phase === 'playing') g.pendingChoice = { pi: g.turn, kind: 'tenshi' };
+  // 相手ターン中オーラ（フィッシャー等）：相手の場のモンスターをこのターン強化
+  const foeP2 = g.players[1 - g.turn];
+  for (const f of foeP2.field.slice()) {
+    const def = foeP2.cards[f.defId];
+    if (def && def.auraOppTurnBuff && f.hp > 0) {
+      for (const t of aliveField(foeP2)) applyTempBuff(t, def.auraOppTurnBuff[0], def.auraOppTurnBuff[1]);
+      addLog(g, `${def.name} のオーラ： 自分のモンスターを強化`);
+      break;
+    }
+  }
   resolveDeaths(g);
   if (checkEnd(g)) return;
   g.lastPlay = null;
+}
+
+// 実効コスト（虹のコスト軽減・マナ連動軽減を反映）
+function effCost(p, card) {
+  const def = p.cards[card.defId];
+  if (!def) return 99;
+  let c = def.cost + (card.costMod || 0);
+  if (def.costReduceByMaxEnergy) c -= p.maxEnergy;
+  const min = (card.costMod || 0) < 0 ? 1 : 0; // 虹の軽減では0にならない
+  return Math.max(min, c);
+}
+// 実効攻撃力（山札枚数連動など）
+function effAtk(g, pi, f) {
+  const p = g.players[pi];
+  const def = p.cards[f.defId];
+  let atk = f.atk;
+  if (def && def.atkByDeck) {
+    for (const [maxDeck, bonus] of def.atkByDeck) {
+      if (p.deck.length <= maxDeck) { atk += bonus; break; }
+    }
+  }
+  return atk;
+}
+function attrMatches(def, colors) {
+  if (!def || !def.attr) return false;
+  if (def.attr === '全') return true; // 全ての色を持つ
+  return colors.includes(def.attr);
 }
 
 // ===== 拡張効果の解決ヘルパー =====
@@ -605,6 +830,10 @@ function bounceFollower(g, ownerPi, f) {
   if (i < 0) return false;
   p.field.splice(i, 1);
   const card = { uid: f.uid, defId: f.defId };
+  // フィールドカード「虹」：手札に戻った自分のモンスターのコスト-1（0にはならない）
+  if (p.fieldCard && p.cards[p.fieldCard.defId] && p.cards[p.fieldCard.defId].fieldKind === 'rainbow') {
+    card.costMod = -1;
+  }
   if (p.hand.length >= HAND_LIMIT) p.discard.push(card); else p.hand.push(card);
   return true;
 }
@@ -628,7 +857,29 @@ function summonDefFollower(g, pi, def) {
     const parts = resolveFx(g, pi, def.fanfare, { sourceF: f });
     if (parts.length) addLog(g, `${def.name} のファンファーレ： ${parts.join('、')}`);
   }
+  onSummonFieldTrigger(g, pi);
   return f;
+}
+
+// フィールドカード「第二弾から出す」：自分のモンスターが出るたびランダムな自分のモンスター+1/+1
+function onSummonFieldTrigger(g, pi) {
+  const me = g.players[pi];
+  if (!me.fieldCard) return;
+  const fdef = me.cards[me.fieldCard.defId];
+  if (!fdef || fdef.fieldKind !== 'dainidan') return;
+  const t = randOf(aliveField(me));
+  if (t) { applyBuff(t, 1, 1); addLog(g, `${fdef.name}： ${me.cards[t.defId].name} を+1/+1`); }
+}
+
+// フィールドカード「古楽園」：自分のマナが破壊されるたび1ドロー
+function onManaDestroyed(g, pi, n) {
+  const me = g.players[pi];
+  if (!n || !me.fieldCard) return;
+  const fdef = me.cards[me.fieldCard.defId];
+  if (fdef && fdef.fieldKind === 'paradise') {
+    drawCards(g, me, n, false);
+    addLog(g, `${fdef.name}： マナ破壊で${n}枚ドロー`);
+  }
 }
 
 // 非ターゲット効果（ファンファーレ／ラストワード／対象不要スペル／各種トリガー）の解決。
@@ -641,6 +892,323 @@ function resolveFx(g, pi, fx, ctx) {
   const foe = g.players[1 - pi];
   const parts = [];
   const nameOf = (p, f) => (p.cards[f.defId] ? p.cards[f.defId].name : f.defId);
+  // ===== 条件・選択・色参照などの構造化効果 =====
+  if (fx.ifDeckEven && me.deck.length % 2 === 0) parts.push(...resolveFx(g, pi, fx.ifDeckEven, ctx));
+  if (fx.ifDeckOdd && me.deck.length % 2 === 1) parts.push(...resolveFx(g, pi, fx.ifDeckOdd, ctx));
+  if (fx.ifOwnCountAtLeast && aliveField(me).length >= fx.ifOwnCountAtLeast.n) {
+    const inner = { ...fx.ifOwnCountAtLeast.fx };
+    delete inner.debuffTarget; delete inner.dmgTargetOrLeader; delete inner.dmgTarget;
+    parts.push(...resolveFx(g, pi, inner, ctx));
+  }
+  if (fx.delayedFx) { me.delayed.push(JSON.parse(JSON.stringify(fx.delayedFx))); parts.push('次の自分のターン開始時に効果'); }
+  if (fx.choose) {
+    const picks = Array.isArray(ctx.choices) ? [...new Set(ctx.choices)] : [];
+    const valid = picks.filter(i => Number.isInteger(i) && fx.choose.options[i]).slice(0, fx.choose.pick);
+    const use = valid.length ? valid : fx.choose.options.map((_, i) => i).slice(0, fx.choose.pick);
+    for (const i of use) {
+      const opt = { ...fx.choose.options[i] };
+      delete opt.buffTarget; delete opt.buffTargetTemp; delete opt.setHpTarget;
+      delete opt.dmgTarget; delete opt.debuffTarget; delete opt.destroyTarget; delete opt.tapTarget;
+      parts.push(...resolveFx(g, pi, opt, ctx));
+    }
+  }
+  if (fx.discardChoice) {
+    const dc = fx.discardChoice;
+    let uids = Array.isArray(ctx.discardUids) ? ctx.discardUids : [];
+    if (!uids.length && dc.min > 0 && me.hand.length) {
+      uids = shuffle(me.hand.slice()).slice(0, dc.min).map(c => c.uid);
+    }
+    let done = 0;
+    for (const uid of uids) {
+      if (done >= dc.max) break;
+      const i = me.hand.findIndex(c => c.uid === uid);
+      if (i < 0) continue;
+      const [card] = me.hand.splice(i, 1);
+      if (dc.returnToDeck) me.deck.push(card); else me.discard.push(card);
+      done++;
+    }
+    if (done) parts.push(dc.returnToDeck ? `手札${done}枚を山札に戻した` : `手札${done}枚を捨てた`);
+    if (dc.perDiscardFx) for (let i = 0; i < done; i++) parts.push(...resolveFx(g, pi, dc.perDiscardFx, ctx));
+    if (dc.drawSame && done) { drawCards(g, me, done, false); parts.push(`${done}枚ドロー`); }
+  }
+  if (fx.search) {
+    for (let n = 0; n < fx.search.count; n++) {
+      const i = me.deck.findIndex(c => me.cards[c.defId] &&
+        (fx.search.name ? me.cards[c.defId].name === fx.search.name : me.cards[c.defId].cost === fx.search.cost));
+      if (i < 0) { parts.push(`山札にコスト${fx.search.cost}のカードがなかった`); break; }
+      const [card] = me.deck.splice(i, 1);
+      const def = me.cards[card.defId];
+      if (fx.search.to === 'field' && def.type === 'follower' && me.field.length < FIELD_LIMIT) {
+        const f = { uid: card.uid, defId: card.defId, atk: def.atk, hp: def.hp, maxHp: def.hp,
+          sick: !def.rush, attacked: false, granted: [], revivesUsed: 0, attacksUsed: 0,
+          tapped: false, tempAtk: 0, tempHp: 0 };
+        me.field.push(f);
+        parts.push(`山札から「${def.name}」を場に出した`);
+        if (def.fanfare) parts.push(...resolveFx(g, pi, def.fanfare, { sourceF: f }));
+        onSummonFieldTrigger(g, pi);
+      } else if (me.hand.length < HAND_LIMIT) {
+        me.hand.push(card); parts.push(`山札から「${def.name}」を手札に加えた`);
+      } else { me.discard.push(card); parts.push(`「${def.name}」は手札上限で捨て札に`); }
+    }
+  }
+  if (fx.bounceOwnSteal) {
+    // 自分のモンスターを手札に戻し、相手モンスター1体のコントロールを奪う
+    const ownCands = aliveField(me).filter(f => f !== ctx.sourceF);
+    for (let n = 0; n < fx.bounceOwnSteal.bounce && ownCands.length; n++) {
+      const t = randOf(ownCands);
+      ownCands.splice(ownCands.indexOf(t), 1);
+      bounceFollower(g, pi, t);
+      parts.push(`${nameOf(me, t)} を手札に戻した`);
+    }
+    const foeCands = aliveField(foe);
+    const t = (ctx.targetF && foe.field.includes(ctx.targetF)) ? ctx.targetF : randOf(foeCands);
+    if (t && me.field.length < FIELD_LIMIT) {
+      foe.field.splice(foe.field.indexOf(t), 1);
+      t.sick = true; t.attacked = true; // 奪ったターンは攻撃できない
+      // 定義は相手のカードセットにあるので、自分のセットにも登録する
+      const def = foe.cards[t.defId];
+      if (!me.cards[t.defId]) me.cards[t.defId] = JSON.parse(JSON.stringify(def));
+      me.field.push(t);
+      parts.push(`${def.name} のコントロールを奪った`);
+    }
+  }
+  if (fx.bounceOwnBattleIfColor) {
+    const t = randOf(aliveField(me).filter(f => f !== ctx.sourceF));
+    if (t) {
+      const def = me.cards[t.defId];
+      bounceFollower(g, pi, t);
+      parts.push(`${def.name} を手札に戻した`);
+      const foeT = randOf(aliveField(foe));
+      if (foeT) {
+        foeT.atk = 1; foeT.maxHp = Math.max(foeT.maxHp, 1); foeT.hp = 1;
+        parts.push(`${nameOf(foe, foeT)} を1/1にした`);
+        if (attrMatches(def, fx.bounceOwnBattleIfColor.colors) && ctx.sourceF && me.field.includes(ctx.sourceF)) {
+          foeT.hp -= effAtk(g, pi, ctx.sourceF);
+          ctx.sourceF.hp -= effAtk(g, 1 - pi, foeT);
+          parts.push(`${nameOf(me, ctx.sourceF)} と ${nameOf(foe, foeT)} がバトルした`);
+        }
+      }
+    }
+  }
+  if (fx.bounceOwnFoeOrDestroy) {
+    const ownT = randOf(aliveField(me).filter(f => f !== ctx.sourceF));
+    let matched = false;
+    if (ownT) {
+      matched = attrMatches(me.cards[ownT.defId], fx.bounceOwnFoeOrDestroy.colors);
+      bounceFollower(g, pi, ownT);
+      parts.push(`${nameOf(me, ownT)} を手札に戻した`);
+    }
+    const foeT = randOf(aliveField(foe));
+    if (foeT) {
+      if (matched) { foeT.hp = 0; parts.push(`${nameOf(foe, foeT)} を破壊`); }
+      else { bounceFollower(g, 1 - pi, foeT); parts.push(`${nameOf(foe, foeT)} を手札に戻した`); }
+    }
+  }
+  if (fx.gainUnblockableIfBounceColor) {
+    const t = randOf(aliveField(me).filter(f => f !== ctx.sourceF));
+    if (t) {
+      const def = me.cards[t.defId];
+      bounceFollower(g, pi, t);
+      parts.push(`${def.name} を手札に戻した`);
+      if (attrMatches(def, fx.gainUnblockableIfBounceColor.colors) && ctx.sourceF) {
+        ctx.sourceF.unblockable = true;
+        parts.push('ブロックされなくなった');
+      }
+    }
+    if (ctx.sourceF) {
+      ctx.sourceF.grantedTriggers = ctx.sourceF.grantedTriggers || {};
+      (ctx.sourceF.grantedTriggers.onAttack = ctx.sourceF.grantedTriggers.onAttack || []).push({ buffSelf: [1, 0] });
+      parts.push('「攻撃時：永続的に+1/+0」を得た');
+    }
+  }
+  if (fx.bounceAllOwnColorTiers) {
+    const colors = new Set();
+    for (const t of aliveField(me).filter(f => f !== ctx.sourceF)) {
+      const def = me.cards[t.defId];
+      if (def && def.attr && def.attr !== '全') colors.add(def.attr);
+      if (def && def.attr === '全') ATTRS.forEach(a => colors.add(a));
+      bounceFollower(g, pi, t);
+    }
+    const n = colors.size;
+    parts.push(`自分のモンスターを全て手札に戻した（${n}色）`);
+    if (ctx.sourceF && me.field.includes(ctx.sourceF)) {
+      // 1色:+1/+1 / 2色:ブロックされない / 3色:アタック時お互いのリーダーに2ダメージ / 4色:スピードアタッカー
+      if (n >= 1) { applyBuff(ctx.sourceF, 1, 1); parts.push('+1/+1'); }
+      if (n >= 2) { ctx.sourceF.unblockable = true; parts.push('ブロックされなくなった'); }
+      if (n >= 3) {
+        ctx.sourceF.grantedTriggers = ctx.sourceF.grantedTriggers || {};
+        (ctx.sourceF.grantedTriggers.onAttack = ctx.sourceF.grantedTriggers.onAttack || [])
+          .push({ dmgLeader: 2, healLeader: -2 });
+        parts.push('アタック時お互いのリーダーに2ダメージ');
+      }
+      if (n >= 4) { ctx.sourceF.sick = false; parts.push('スピードアタッカーを得た'); }
+    }
+  }
+  if (fx.destroyOwnCountThenDestroyAllFoe) {
+    const need = fx.destroyOwnCountThenDestroyAllFoe;
+    const cands = aliveField(me).filter(f => f !== ctx.sourceF);
+    if (cands.length >= need) {
+      for (let n = 0; n < need; n++) {
+        const t = randOf(cands); cands.splice(cands.indexOf(t), 1);
+        t.hp = 0; parts.push(`${nameOf(me, t)} を破壊`);
+      }
+      for (const t of aliveField(foe)) t.hp = 0;
+      parts.push('相手モンスターを全て破壊');
+    } else parts.push('自分のモンスターが足りず効果なし');
+  }
+  if (fx.sacrificeOwnDestroyFoe && ctx.targetF && me.field.includes(ctx.targetF)) {
+    ctx.targetF.hp = 0;
+    parts.push(`${nameOf(me, ctx.targetF)} を破壊`);
+    const cands = aliveField(foe);
+    for (let n = 0; n < fx.sacrificeOwnDestroyFoe && cands.length; n++) {
+      const t = randOf(cands); cands.splice(cands.indexOf(t), 1);
+      t.hp = 0; parts.push(`${nameOf(foe, t)} を破壊`);
+    }
+  }
+  if (fx.copyHighestWhiteInHand) {
+    const whites = me.hand.filter(c => me.cards[c.defId] && attrMatches(me.cards[c.defId], ['白']));
+    if (whites.length) {
+      const best = whites.reduce((a, b) => (me.cards[b.defId].cost > me.cards[a.defId].cost ? b : a));
+      if (me.hand.length < HAND_LIMIT) {
+        me.hand.push({ uid: cardUid++, defId: best.defId });
+        parts.push(`「${me.cards[best.defId].name}」のコピーを手札に加えた`);
+      }
+    } else parts.push('手札に白のカードがなかった');
+  }
+  if (fx.beautifulWorld) {
+    for (const p of g.players) {
+      const n = p.deck.length;
+      p.maxhp = Math.max(p.maxhp, n);
+      p.hp = n;
+      for (const t of aliveField(p)) { t.atk = n; t.maxHp = Math.max(t.maxHp, n); t.hp = n; }
+    }
+    parts.push('各プレイヤーの体力とモンスターの攻守をそれぞれの山札の枚数にした');
+  }
+  if (fx.playLimitFoeNextTurn) {
+    foe.playLimit = fx.playLimitFoeNextTurn;
+    parts.push(`次の相手のターン、相手は${fx.playLimitFoeNextTurn}枚までしかカードを使えない`);
+  }
+  if (fx.grantAbilitiesAllOwn) {
+    for (const t of aliveField(me)) {
+      t.grantedTriggers = t.grantedTriggers || {};
+      if (fx.grantAbilitiesAllOwn.onAttack) (t.grantedTriggers.onAttack = t.grantedTriggers.onAttack || []).push(fx.grantAbilitiesAllOwn.onAttack);
+      if (fx.grantAbilitiesAllOwn.onCombatWin) (t.grantedTriggers.onCombatWin = t.grantedTriggers.onCombatWin || []).push(fx.grantAbilitiesAllOwn.onCombatWin);
+    }
+    parts.push('自分のモンスター全てに能力を付与');
+  }
+  if (fx.grantTempOnAttackLeaderDmgWhite) {
+    for (const t of aliveField(me)) {
+      if (!attrMatches(me.cards[t.defId], ['白'])) continue;
+      t.grantedTriggers = t.grantedTriggers || {};
+      (t.grantedTriggers.onAttack = t.grantedTriggers.onAttack || []).push({ dmgLeader: fx.grantTempOnAttackLeaderDmgWhite });
+      t.tempGranted = true;
+    }
+    parts.push('このターン、白のモンスターは攻撃時リーダーにダメージ');
+  }
+  if (fx.halfManaDmgLeader) {
+    const half = Math.floor(me.maxEnergy / 2);
+    me.maxEnergy -= half;
+    me.energy = Math.min(me.energy, me.maxEnergy);
+    if (!foe.shield) foe.hp -= half;
+    parts.push(`マナを半分（${half}）破壊し、相手リーダーに${half}ダメージ`);
+    onManaDestroyed(g, pi, half);
+  }
+  if (fx.buffSelfByHand && ctx.sourceF && me.field.includes(ctx.sourceF)) {
+    const n = me.hand.length;
+    applyBuff(ctx.sourceF, fx.buffSelfByHand[0] * n, fx.buffSelfByHand[1] * n);
+    parts.push(`手札${n}枚ぶん強化`);
+  }
+  if (fx.destroySelf && ctx.sourceF) { ctx.sourceF.hp = 0; parts.push('このモンスターは破壊された'); }
+  if (fx.dmgAllOwn) { for (const t of aliveField(me)) t.hp -= fx.dmgAllOwn; parts.push(`自分のモンスター全体に${fx.dmgAllOwn}ダメージ`); }
+  if (fx.shieldFoeLeader) { foe.shield = true; parts.push('相手リーダーはこのターン体力が減らない'); }
+  if (fx.ifFoeDidntAttack && !foe.attackedLastTurn && !foe.attackedThisTurn) {
+    parts.push(...resolveFx(g, pi, fx.ifFoeDidntAttack, ctx));
+  } else if (fx.ifFoeDidntAttack) parts.push('相手が攻撃していたため効果なし');
+  if (fx.drawThenChoice) {
+    drawCards(g, me, fx.drawThenChoice.draw, false);
+    parts.push(`${fx.drawThenChoice.draw}枚ドロー`);
+    g.pendingChoice = { pi, kind: fx.drawThenChoice.returnToDeck ? 'returnToDeck' : 'discardFromHand', n: fx.drawThenChoice.n };
+  }
+  if (fx.tapAllOwn) { for (const t of aliveField(me)) { t.tapped = true; t.attacked = true; } parts.push('自分のモンスターはこのターン攻撃できない'); }
+  if (fx.readyOtherOwn) {
+    for (const t of aliveField(me)) if (t !== ctx.sourceF) { t.sick = false; t.attacked = false; t.tapped = false; }
+    parts.push('他の自分のモンスターはすぐ攻撃できる');
+  }
+  if (fx.buffOtherOwn) {
+    for (const t of aliveField(me)) if (t !== ctx.sourceF) applyBuff(t, fx.buffOtherOwn[0], fx.buffOtherOwn[1]);
+    parts.push('他の自分のモンスターを強化');
+  }
+  if (fx.healWhiteOwn) {
+    for (const t of aliveField(me)) {
+      if (attrMatches(me.cards[t.defId], ['白'])) t.hp = Math.min(t.maxHp, t.hp + fx.healWhiteOwn);
+    }
+    parts.push(`白のモンスターを${fx.healWhiteOwn}回復`);
+  }
+  if (fx.checkmate) {
+    for (const t of aliveField(me)) {
+      if (!attrMatches(me.cards[t.defId], ['白'])) continue;
+      applyTempBuff(t, 3, 0);
+      t.hp = 1;
+      t.grantedTriggers = t.grantedTriggers || {};
+      (t.grantedTriggers.onAttack = t.grantedTriggers.onAttack || []).push({ dmgLeader: 2 });
+      t.tempGranted = true;
+    }
+    parts.push('白のモンスターは+3/+0・体力1・交戦時リーダーに2ダメージ');
+  }
+  if (fx.tonzura) {
+    const ownT = randOf(aliveField(me).filter(f => f !== ctx.sourceF));
+    let matched = false;
+    if (ownT) {
+      matched = attrMatches(me.cards[ownT.defId], ['白', '黄']);
+      bounceFollower(g, pi, ownT);
+      parts.push(`${nameOf(me, ownT)} を手札に戻した`);
+    }
+    const foeT = randOf(aliveField(foe));
+    if (foeT) { foeT.hp = 0; parts.push(`${nameOf(foe, foeT)} を破壊`); }
+    if (matched) {
+      const tapT = randOf(aliveField(foe).filter(f => f.hp > 0));
+      if (tapT) { tapT.tapped = true; tapT.attacked = true; parts.push(`${nameOf(foe, tapT)} をタップ`); }
+    }
+  }
+  if (fx.promotionBattle && ctx.targetF && foe.field.includes(ctx.targetF)) {
+    const whites = aliveField(me).filter(f => attrMatches(me.cards[f.defId], ['白']));
+    const ownT = whites.sort((a, b) => effAtk(g, pi, b) - effAtk(g, pi, a))[0];
+    if (ownT) {
+      ctx.targetF.hp -= effAtk(g, pi, ownT);
+      ownT.hp -= effAtk(g, 1 - pi, ctx.targetF);
+      parts.push(`${nameOf(me, ownT)} と ${nameOf(foe, ctx.targetF)} がバトルした`);
+      if (ctx.targetF.hp <= 0 && ownT.hp > 0) { applyBuff(ownT, 1, 2); parts.push(`${nameOf(me, ownT)} を+1/+2`); }
+    } else parts.push('白のモンスターがいなかった');
+  }
+  if (fx.bounceOwnSearchSameCost && ctx.targetF && me.field.includes(ctx.targetF)) {
+    const cost = me.cards[ctx.targetF.defId].cost;
+    const i = me.field.indexOf(ctx.targetF);
+    me.field.splice(i, 1);
+    me.deck.push({ uid: ctx.targetF.uid, defId: ctx.targetF.defId });
+    parts.push(`${nameOf(me, ctx.targetF)} を山札に戻した`);
+    parts.push(...resolveFx(g, pi, { search: { cost, to: 'field', count: 1 } }, ctx));
+  }
+  if (fx.bounceRandomFoeToDeck) {
+    const cands = aliveField(foe);
+    for (let n = 0; n < fx.bounceRandomFoeToDeck && cands.length; n++) {
+      const t = randOf(cands); cands.splice(cands.indexOf(t), 1);
+      foe.field.splice(foe.field.indexOf(t), 1);
+      foe.deck.push({ uid: t.uid, defId: t.defId });
+      parts.push(`${nameOf(foe, t)} を山札に戻した`);
+    }
+  }
+  if (fx.bounceFoeAtkAtMost != null) {
+    const cands = [...aliveField(me), ...aliveField(foe)]
+      .filter(f => f !== ctx.sourceF && effAtk(g, me.field.includes(f) ? pi : 1 - pi, f) <= fx.bounceFoeAtkAtMost);
+    const t = randOf(cands);
+    if (t) {
+      const ownerPi = me.field.includes(t) ? pi : 1 - pi;
+      const owner = g.players[ownerPi];
+      owner.field.splice(owner.field.indexOf(t), 1);
+      owner.deck.push({ uid: t.uid, defId: t.defId });
+      parts.push(`${nameOf(owner, t)} を山札に戻した`);
+    }
+  }
   if (fx.dmgLeader) {
     if (fx.dmgLeader > 0) {
       if (foe.shield) parts.push(`${foe.name} のリーダーはダメージを受けなかった`);
@@ -804,9 +1372,11 @@ function resolveFx(g, pi, fx, ctx) {
     parts.push(`エネルギーの最大値が${me.maxEnergy}になった`);
   }
   if (fx.loseMaxEnergy) {
+    const beforeMax = me.maxEnergy;
     me.maxEnergy = Math.max(0, me.maxEnergy - fx.loseMaxEnergy);
     me.energy = Math.min(me.energy, me.maxEnergy);
     parts.push(`エネルギーの最大値が${me.maxEnergy}になった`);
+    onManaDestroyed(g, pi, beforeMax - me.maxEnergy);
   }
   if (fx.gainEnergy) { me.energy += fx.gainEnergy; parts.push(`エネルギーを${fx.gainEnergy}回復`); }
   const mill = (p, n, label) => {
@@ -892,8 +1462,9 @@ function applyGrant(targetF, grantFx) {
 // 任意なら、対象を選ばなくてもカードは使える（付与だけが発動しない）。
 function isTargetOptional(def) {
   if (!def) return false;
-  if (def.type === 'follower') return !!(def.fanfare && def.fanfare.grantLastwords);
+  if (def.type === 'follower') return !!def.needsTarget; // ファンファーレ対象は任意（いなければ不発）
   const fx = def.fx || {};
+  if (fx.bounceOnlyIfDeckOdd) return true;
   return !!fx.grantLastwords && !fx.dmgTarget && !fx.destroyTarget && !fx.buffTarget && !fx.buffTargetTemp && !fx.debuffTarget && !fx.setHpTarget && !fx.tapTarget && !fx.bounceTarget;
 }
 
@@ -902,6 +1473,15 @@ function isTargetOptional(def) {
 function resolveDeaths(g) {
   let guard = 0;
   while (guard++ < 20) {
+    // フィールドカード「負け犬の遠吠え」：相手モンスターの体力が1になったら破壊する
+    g.players.forEach((p, pi) => {
+      if (!p.fieldCard) return;
+      const fdef = p.cards[p.fieldCard.defId];
+      if (!fdef || fdef.fieldKind !== 'makenu') return;
+      for (const t of g.players[1 - pi].field) {
+        if (t.hp === 1) { t.hp = 0; addLog(g, `${fdef.name}： ${g.players[1 - pi].cards[t.defId].name} を破壊`); }
+      }
+    });
     const dead = [];
     g.players.forEach((p, pi) => {
       for (let i = p.field.length - 1; i >= 0; i--) {
@@ -949,7 +1529,13 @@ function playCard(g, pi, handIndex, target) {
   if (!card) return { error: 'そのカードはありません' };
   const def = me.cards[card.defId];
   if (!def) return { error: 'そのカードはありません' };
-  if (def.cost > me.energy) return { error: 'エネルギーが足りません' };
+  if (g.pendingChoice && g.pendingChoice.pi === pi) return { error: '先に選択をしてください' };
+  if (me.playLimit != null && me.playsThisTurn >= me.playLimit) {
+    return { error: `このターンは${me.playLimit}枚までしかカードを使えません` };
+  }
+  const cost = effCost(me, card);
+  if (cost > me.energy) return { error: 'エネルギーが足りません' };
+  const extra = (target && typeof target === 'object') ? target : {};
 
   if (def.type === 'follower') {
     if (me.field.length >= FIELD_LIMIT) return { error: '場が満員です（最大5体）' };
@@ -957,12 +1543,21 @@ function playCard(g, pi, handIndex, target) {
     // 対象の指定は任意で、指定がなければ付与だけ発動しない。
     const grantFx = def.fanfare && def.fanfare.grantLastwords;
     let grantTargetF = null;
-    if (grantFx && target) {
-      if (target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
-      grantTargetF = me.field.find(f => f.uid === target.uid);
-      if (!grantTargetF) return { error: '対象のフォロワーがいません' };
+    let fanfareTargetF = null;
+    let fanfareTargetLeader = false;
+    if (target && target.side === 'leader') {
+      if (def.needsTarget !== 'foeOrLeader') return { error: '対象を選んでください' };
+      fanfareTargetLeader = true;
+    } else if (target && target.uid != null) {
+      if ((def.needsTarget === 'foe' || def.needsTarget === 'foeOrLeader') && target.side !== 'foe') return { error: '相手のモンスターを選んでください' };
+      if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のモンスターを選んでください' };
+      const owner = target.side === 'foe' ? foe : me;
+      fanfareTargetF = owner.field.find(f => f.uid === target.uid) || null;
+      if (!fanfareTargetF) return { error: '対象のモンスターがいません' };
+      if (grantFx && target.side === 'own') grantTargetF = fanfareTargetF;
     }
-    me.energy -= def.cost;
+    me.energy -= cost;
+    me.playsThisTurn++;
     me.hand.splice(handIndex, 1);
     const f = {
       uid: card.uid, defId: card.defId,
@@ -974,32 +1569,101 @@ function playCard(g, pi, handIndex, target) {
     g.lastPlay = { who: me.name, name: def.name, text: def.text };
     addLog(g, `${me.name} は「${def.name}」を出した（${def.atk}/${def.hp}）`);
     if (def.fanfare) {
-      const parts = resolveFx(g, pi, def.fanfare, { sourceF: f });
-      if (parts.length) addLog(g, `${def.name} のファンファーレ： ${parts.join('、')}`);
+      // ファンファーレの対象効果（対象が選ばれていれば適用、なければ不発）
+      const fx = def.fanfare;
+      const tParts = [];
+      if (fanfareTargetF) {
+        const tOwner = target.side === 'foe' ? foe : me;
+        const tDef = tOwner.cards[fanfareTargetF.defId];
+        if (fx.dmgTarget) { fanfareTargetF.hp -= fx.dmgTarget; tParts.push(`${tDef.name} に ${fx.dmgTarget} ダメージ`); }
+        if (fx.destroyTarget) { fanfareTargetF.hp = 0; tParts.push(`${tDef.name} を破壊`); }
+        if (fx.debuffTarget) { applyBuff(fanfareTargetF, fx.debuffTarget[0], fx.debuffTarget[1]); tParts.push(`${tDef.name} を弱体化`); }
+        if (fx.setHpTarget) { fanfareTargetF.maxHp = Math.max(fanfareTargetF.maxHp, fx.setHpTarget); fanfareTargetF.hp = fx.setHpTarget; tParts.push(`${tDef.name} の体力を${fx.setHpTarget}にした`); }
+        if (fx.tapTarget) { fanfareTargetF.tapped = true; fanfareTargetF.attacked = true; tParts.push(`${tDef.name} をタップ`); }
+        if (fx.buffTarget) { applyBuff(fanfareTargetF, fx.buffTarget[0], fx.buffTarget[1]); tParts.push(`${tDef.name} を強化`); }
+        if (fx.bounceTarget) { bounceFollower(g, target.side === 'foe' ? 1 - pi : pi, fanfareTargetF); tParts.push(`${tDef.name} を手札に戻した`); }
+      }
+      // 条件付き対象効果（カトレア・エルマ）
+      const condFx = fx.ifOwnCountAtLeast && aliveField(me).length >= fx.ifOwnCountAtLeast.n
+        ? fx.ifOwnCountAtLeast.fx : null;
+      if (condFx) {
+        if (condFx.debuffTarget && fanfareTargetF) {
+          applyBuff(fanfareTargetF, condFx.debuffTarget[0], condFx.debuffTarget[1]);
+          tParts.push(`${foe.cards[fanfareTargetF.defId].name} を弱体化`);
+        }
+        if (condFx.dmgTargetOrLeader) {
+          if (fanfareTargetLeader) { if (!foe.shield) foe.hp -= condFx.dmgTargetOrLeader[0]; tParts.push(`相手リーダーに ${condFx.dmgTargetOrLeader[0]} ダメージ`); }
+          else if (fanfareTargetF) { fanfareTargetF.hp -= condFx.dmgTargetOrLeader[1]; tParts.push(`${foe.cards[fanfareTargetF.defId].name} に ${condFx.dmgTargetOrLeader[1]} ダメージ`); }
+        }
+        if (condFx.dmgTarget && fanfareTargetF) { fanfareTargetF.hp -= condFx.dmgTarget; tParts.push('ダメージ'); }
+      }
+      if (fx.drawIfTargetDestroyed && fanfareTargetF && fanfareTargetF.hp <= 0) {
+        drawCards(g, me, 1, false);
+        tParts.push('破壊したので1枚ドロー');
+      }
+      const parts = resolveFx(g, pi, fx, {
+        sourceF: f, targetF: fanfareTargetF,
+        choices: extra.choices, discardUids: extra.discardUids,
+      });
+      const all = [...tParts, ...parts];
+      if (all.length) addLog(g, `${def.name} のファンファーレ： ${all.join('、')}`);
     }
+    onSummonFieldTrigger(g, pi);
     if (grantFx && grantTargetF) {
       applyGrant(grantTargetF, grantFx);
       const tDef = me.cards[grantTargetF.defId];
       addLog(g, `${def.name} のファンファーレ： ${tDef.name} に「ラストワード：${describeFx(grantFx).join('、')}」を付与`);
     }
+  } else if (def.type === 'field') {
+    // フィールドカード：自分の場に1枚まで。既存のフィールドは捨て札へ
+    me.energy -= cost;
+    me.playsThisTurn++;
+    me.hand.splice(handIndex, 1);
+    if (me.fieldCard) {
+      me.discard.push(me.fieldCard);
+      addLog(g, `${me.cards[me.fieldCard.defId].name} は捨て札に送られた`);
+    }
+    me.fieldCard = card;
+    g.lastPlay = { who: me.name, name: def.name, text: def.text };
+    addLog(g, `${me.name} はフィールド「${def.name}」を出した`);
+    if (def.fx && Object.keys(def.fx).length) {
+      const parts = resolveFx(g, pi, def.fx, { choices: extra.choices, discardUids: extra.discardUids });
+      if (parts.length) addLog(g, `${def.name}： ${parts.join('、')}`);
+    }
   } else {
     // スペル
     let targetF = null;
+    let targetLeader = false;
     if (def.needsTarget) {
       if (!target) {
         // 付与だけが対象を取るスペルは、対象なしでも使える（付与だけ発動しない）
         if (!isTargetOptional(def)) return { error: '対象を選んでください' };
       } else {
-        if (target.side !== 'foe' && target.side !== 'own') return { error: '対象を選んでください' };
-        if (def.needsTarget === 'foe' && target.side !== 'foe') return { error: '相手のフォロワーを選んでください' };
-        if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のフォロワーを選んでください' };
-        // needsTarget === 'any' はどちらでもよい
-        const owner = target.side === 'foe' ? foe : me;
-        targetF = owner.field.find(f => f.uid === target.uid);
-        if (!targetF) return { error: '対象のフォロワーがいません' };
+        if (target.side === 'leader') {
+          if (def.needsTarget !== 'foeOrLeader') return { error: '対象を選んでください' };
+          targetLeader = true;
+        } else {
+          if (target.side !== 'foe' && target.side !== 'own') return { error: '対象を選んでください' };
+          if ((def.needsTarget === 'foe' || def.needsTarget === 'foeOrLeader') && target.side !== 'foe') return { error: '相手のモンスターを選んでください' };
+          if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のモンスターを選んでください' };
+          // needsTarget === 'any' はどちらでもよい
+          const owner = target.side === 'foe' ? foe : me;
+          targetF = owner.field.find(f => f.uid === target.uid);
+          if (!targetF) return { error: '対象のモンスターがいません' };
+          // コスト制限つきバウンス（快晴・海幽霊）
+          const tDef = owner.cards[targetF.defId];
+          if (def.fx.bounceTargetMaxCost) {
+            const max = me.deck.length % 2 === 1 ? def.fx.bounceTargetMaxCost.odd : def.fx.bounceTargetMaxCost.even;
+            if (tDef.cost > max) return { error: `コスト${max}以下のモンスターを選んでください` };
+          }
+          if (def.fx.bounceTargetMaxCostByHand && me.deck.length % 2 === 1 && tDef.cost > me.hand.length - 1) {
+            return { error: '手札の枚数以下のコストのモンスターを選んでください' };
+          }
+        }
       }
     }
-    me.energy -= def.cost;
+    me.energy -= cost;
+    me.playsThisTurn++;
     me.hand.splice(handIndex, 1);
     me.discard.push(card);
     g.lastPlay = { who: me.name, name: def.name, text: def.text };
@@ -1040,16 +1704,106 @@ function playCard(g, pi, handIndex, target) {
       applyTempBuff(targetF, def.fx.buffTargetTemp[0], def.fx.buffTargetTemp[1]);
       parts.push(`このターン ${targetDef.name} を強化`);
     }
-    if (def.fx.bounceTarget && targetF) {
+    if ((def.fx.bounceTarget || def.fx.bounceOwnTarget) && targetF) {
       bounceFollower(g, target.side === 'foe' ? 1 - pi : pi, targetF);
       parts.push(`${targetDef.name} を手札に戻した`);
+      if (target.side === 'own' && def.fx.summonIfBouncedOwn) {
+        for (let i = 0; i < def.fx.summonIfBouncedOwn.count; i++) {
+          const f = summonDefFollower(g, pi, def.fx.summonIfBouncedOwn.def);
+          if (f) parts.push(`${def.fx.summonIfBouncedOwn.def.name} を出した`);
+        }
+      }
+    }
+    if (def.fx.bounceTargetToDeck && targetF) {
+      const i = foe.field.indexOf(targetF);
+      if (i >= 0) { foe.field.splice(i, 1); foe.deck.push({ uid: targetF.uid, defId: targetF.defId }); }
+      parts.push(`${targetDef.name} を山札に戻した`);
+    }
+    // 選択肢の中の対象効果（歩く・斜陽）
+    if (def.fx.choose && targetF && Array.isArray(extra.choices)) {
+      for (const ci of extra.choices) {
+        const o = def.fx.choose.options[ci];
+        if (!o) continue;
+        if (o.buffTarget) { applyBuff(targetF, o.buffTarget[0], o.buffTarget[1]); parts.push(`${targetDef.name} を強化`); }
+        if (o.setHpTarget) { targetF.maxHp = Math.max(targetF.maxHp, o.setHpTarget); targetF.hp = o.setHpTarget; parts.push(`${targetDef.name} の体力を${o.setHpTarget}にした`); }
+        if (o.dmgTarget) { targetF.hp -= o.dmgTarget; parts.push(`${targetDef.name} に ${o.dmgTarget} ダメージ`); }
+        if (o.debuffTarget) { applyBuff(targetF, o.debuffTarget[0], o.debuffTarget[1]); parts.push(`${targetDef.name} を弱体化`); }
+      }
     }
     if (def.fx.grantLastwords && targetF) {
       applyGrant(targetF, def.fx.grantLastwords);
       parts.push(`${targetDef.name} に「ラストワード：${describeFx(def.fx.grantLastwords).join('、')}」を付与`);
     }
-    parts.push(...resolveFx(g, pi, def.fx));
+    if (def.fx.dmgTargetOrLeader) {
+      const [leaderDmg, followerDmg] = def.fx.dmgTargetOrLeader;
+      if (targetLeader) {
+        if (!foe.shield) foe.hp -= leaderDmg;
+        parts.push(`相手リーダーに ${leaderDmg} ダメージ`);
+      } else if (targetF) {
+        targetF.hp -= followerDmg;
+        parts.push(`${targetDef.name} に ${followerDmg} ダメージ`);
+      }
+    }
+    if (def.fx.tapBuffTarget && targetF) {
+      targetF.tapped = true; targetF.attacked = true;
+      applyBuff(targetF, def.fx.tapBuffTarget[0], def.fx.tapBuffTarget[1]);
+      parts.push(`${targetDef.name} をタップして強化`);
+    }
+    if ((def.fx.bounceTargetMaxCost || def.fx.bounceTargetMaxCostByHand) && targetF &&
+        !(def.fx.bounceOnlyIfDeckOdd && me.deck.length % 2 === 0)) {
+      const owner = target.side === 'foe' ? foe : me;
+      owner.field.splice(owner.field.indexOf(targetF), 1);
+      owner.deck.push({ uid: targetF.uid, defId: targetF.defId });
+      parts.push(`${targetDef.name} を山札に戻した`);
+    }
+    parts.push(...resolveFx(g, pi, def.fx, {
+      targetF, choices: extra.choices, discardUids: extra.discardUids,
+    }));
     addLog(g, `${me.name} の「${def.name}」： ${parts.join('、') || def.text}`);
+  }
+  resolveDeaths(g);
+  checkEnd(g);
+  return { ok: true };
+}
+
+// 選択待ち効果の解決（フィールドカード「天使」：各プレイヤーのターン開始時）
+function resolveChoice(g, pi, index, uids) {
+  if (!g.pendingChoice || g.pendingChoice.pi !== pi) return { error: '選択待ちではありません' };
+  const me = g.players[pi];
+  const foe = g.players[1 - pi];
+  const kind = g.pendingChoice.kind;
+  const n = g.pendingChoice.n || 1;
+  g.pendingChoice = null;
+  if (kind === 'returnToDeck' || kind === 'discardFromHand') {
+    let list = Array.isArray(uids) ? uids.slice(0, n) : [];
+    if (!list.length) list = shuffle(me.hand.slice()).slice(0, n).map(c => c.uid);
+    let done = 0;
+    for (const uid of list) {
+      const i = me.hand.findIndex(c => c.uid === uid);
+      if (i < 0) continue;
+      const [card] = me.hand.splice(i, 1);
+      if (kind === 'returnToDeck') me.deck.push(card); else me.discard.push(card);
+      done++;
+    }
+    addLog(g, kind === 'returnToDeck' ? `${me.name} は手札${done}枚を山札に戻した` : `${me.name} は手札${done}枚を捨てた`);
+    resolveDeaths(g);
+    checkEnd(g);
+    return { ok: true };
+  }
+  if (kind === 'tenshi') {
+    if (index === 1) {
+      const t = aliveField(me).sort((a, b) => effAtk(g, pi, a) - effAtk(g, pi, b))[0];
+      if (t) { t.hp = 0; addLog(g, `天使の選択： ${me.cards[t.defId].name} を破壊`); }
+      const cands = aliveField(foe);
+      for (let n = 0; n < 2 && cands.length; n++) {
+        const ft = randOf(cands); cands.splice(cands.indexOf(ft), 1);
+        applyBuff(ft, 2, 2);
+        addLog(g, `天使の選択： ${foe.cards[ft.defId].name} を+2/+2`);
+      }
+    } else {
+      const parts = resolveFx(g, pi, { millSelf: 2 }, {});
+      addLog(g, `天使の選択： ${parts.join('、') || '山札を2枚墓地へ'}`);
+    }
   }
   resolveDeaths(g);
   checkEnd(g);
@@ -1070,29 +1824,35 @@ function attack(g, pi, attackerUid, target) {
   if (atk.sick && !(atkDef.rushVsFollower && target.type === 'follower')) {
     return { error: '出したターンには攻撃できません（召喚酔い）' };
   }
+  if (g.pendingChoice && g.pendingChoice.pi === pi) return { error: '先に選択をしてください' };
   if (atk.attacked) return { error: 'このフォロワーはすでに攻撃しました' };
-  if (atk.atk <= 0) return { error: '攻撃力が0のフォロワーは攻撃できません' };
+  if (effAtk(g, pi, atk) <= 0) return { error: '攻撃力が0のモンスターは攻撃できません' };
   if (target.type === 'leader' && atkDef.cantAttackLeader) return { error: 'このフォロワーはリーダーを攻撃できません' };
   if (target.type === 'follower' && atkDef.cantAttackFollower) return { error: 'このフォロワーはフォロワーを攻撃できません' };
 
   const wards = foe.field.filter(f => foe.cards[f.defId].ward && f.hp > 0);
   let tf = null;
   if (target.type === 'leader') {
-    if (wards.length && !atkDef.unblockable) return { error: '守護がいるためリーダーを攻撃できません' };
+    if (wards.length && !atkDef.unblockable && !atk.unblockable) return { error: '守護がいるためリーダーを攻撃できません' };
   } else {
     tf = foe.field.find(f => f.uid === target.uid);
     if (!tf) return { error: '対象のフォロワーがいません' };
-    if (wards.length && !foe.cards[tf.defId].ward && !atkDef.unblockable) {
+    if (wards.length && !foe.cards[tf.defId].ward && !atkDef.unblockable && !atk.unblockable) {
       return { error: '守護のフォロワーを攻撃しなければなりません' };
     }
   }
 
+  me.attackedThisTurn = true;
   atk.attacksUsed = (atk.attacksUsed || 0) + 1;
   const maxAttacks = atkDef.doubleAttack ? 2 : 1;
   atk.attacked = atk.attacksUsed >= maxAttacks;
   atk.sick = false;
 
   // 攻撃時トリガー（自分＋味方の攻撃に反応するもの）
+  for (const gfx of ((atk.grantedTriggers || {}).onAttack || [])) {
+    const parts = resolveFx(g, pi, gfx, { sourceF: atk, combatTargetF: tf });
+    if (parts.length) addLog(g, `${atkDef.name} の付与能力： ${parts.join('、')}`);
+  }
   if (atkDef.onAttack) {
     const parts = resolveFx(g, pi, atkDef.onAttack, { sourceF: atk, combatTargetF: tf });
     if (parts.length) addLog(g, `${atkDef.name} の攻撃時： ${parts.join('、')}`);
@@ -1119,19 +1879,26 @@ function attack(g, pi, attackerUid, target) {
       if (foe.shield) {
         addLog(g, `${atkDef.name} の攻撃： ${foe.name} のリーダーはダメージを受けなかった`);
       } else {
-        foe.hp -= atk.atk;
-        addLog(g, `${atkDef.name} の攻撃： ${foe.name} に ${atk.atk} ダメージ`);
+        const dmg = effAtk(g, pi, atk);
+        foe.hp -= dmg;
+        addLog(g, `${atkDef.name} の攻撃： ${foe.name} に ${dmg} ダメージ`);
       }
     } else if (tf && foe.field.includes(tf)) {
       const tfDef = foe.cards[tf.defId];
-      const dmgToTf = atk.atk;
-      const dmgToAtk = tf.atk;
+      const dmgToTf = effAtk(g, pi, atk);
+      const dmgToAtk = effAtk(g, 1 - pi, tf);
       tf.hp -= dmgToTf;
       if (tfDef.combatImmune && tf.hp < 1) tf.hp = 1;
       atk.hp -= dmgToAtk;
       if (atkDef.combatImmune && atk.hp < 1) atk.hp = 1;
       addLog(g, `${atkDef.name} の攻撃： ${tfDef.name} と戦闘（${dmgToTf} ⇔ ${dmgToAtk}）`);
       // 戦闘勝利時トリガー
+      if (tf.hp <= 0 && atk.hp > 0) {
+        for (const gfx of ((atk.grantedTriggers || {}).onCombatWin || [])) {
+          const parts = resolveFx(g, pi, gfx, { sourceF: atk, combatTargetF: tf });
+          if (parts.length) addLog(g, `${atkDef.name} の付与能力： ${parts.join('、')}`);
+        }
+      }
       if (tf.hp <= 0 && atk.hp > 0 && atkDef.onCombatWin) {
         const parts = resolveFx(g, pi, atkDef.onCombatWin, { sourceF: atk, combatTargetF: tf });
         if (parts.length) addLog(g, `${atkDef.name} の戦闘勝利時： ${parts.join('、')}`);
@@ -1146,6 +1913,7 @@ function attack(g, pi, attackerUid, target) {
 function endTurn(g, pi) {
   if (g.phase !== 'playing') return { error: 'ゲームが始まっていません' };
   if (pi !== g.turn) return { error: '相手のターンです' };
+  if (g.pendingChoice && g.pendingChoice.pi === pi) return { error: '先に選択をしてください' };
   const me = g.players[pi];
   // ターン終了時トリガー
   for (const f of me.field.slice()) {
@@ -1166,6 +1934,13 @@ function endTurn(g, pi) {
     }
   }
   revertTempBuffs(me); // このターン限りの強化を戻す
+  revertTempBuffs(g.players[1 - pi]); // 相手ターン中オーラの分も戻す
+  for (const p of g.players) {
+    for (const f of p.field) {
+      if (f.tempGranted && f.grantedTriggers) { delete f.grantedTriggers.onAttack; f.tempGranted = false; }
+    }
+  }
+  me.playLimit = null; // プレイ制限はそのターンの終了で切れる
   resolveDeaths(g);
   if (checkEnd(g)) return { ok: true };
   addLog(g, `${g.players[pi].name} はターン終了`);
@@ -1208,16 +1983,16 @@ function restart(g) {
 
 // フォロワーの公開ビュー（場は両者とも公開情報）。cards は持ち主のセット。
 // 付与されたラストワードも効果説明（fxText）に含めて両者に見えるようにする。
-function followerView(f, cards) {
+function followerView(g, ownerPi, f, cards) {
   const def = cards[f.defId];
   const fxText = describeCard(def);
   for (const gf of (f.granted || [])) fxText.push(`付与：ラストワード：${describeFx(gf).join('、')}`);
   return {
     uid: f.uid, defId: f.defId,
     name: def.name, icon: def.icon, color: def.color, cost: def.cost,
-    atk: f.atk, hp: f.hp, maxHp: f.maxHp, attr: def.attr || null,
+    atk: effAtk(g, ownerPi, f), hp: f.hp, maxHp: f.maxHp, attr: def.attr || null,
     ward: !!def.ward, rush: !!def.rush,
-    sick: f.sick, canAttack: (!f.sick || !!def.rushVsFollower) && !f.attacked && f.atk > 0,
+    sick: f.sick, canAttack: (!f.sick || !!def.rushVsFollower) && !f.attacked && effAtk(g, ownerPi, f) > 0,
     grantedCount: (f.granted || []).length,
     text: def.text,
     fxText,
@@ -1229,12 +2004,17 @@ function followerView(f, cards) {
 function viewFor(g, pi) {
   const me = g.players[pi];
   const foe = g.players[1 - pi];
-  const pub = (p) => p ? ({
+  const pub = (p, ownerPi) => p ? ({
     name: p.name,
     hp: Math.max(0, p.hp), maxhp: p.maxhp,
     energy: p.energy, maxEnergy: p.maxEnergy,
     handCount: p.hand.length, deckCount: p.deck.length,
-    field: p.field.map(f => followerView(f, p.cards)),
+    field: p.field.map(f => followerView(g, ownerPi, f, p.cards)),
+    fieldCard: p.fieldCard ? (() => {
+      const def = p.cards[p.fieldCard.defId];
+      return { uid: p.fieldCard.uid, defId: p.fieldCard.defId, name: def.name, icon: def.icon,
+        color: def.color, cost: def.cost, attr: def.attr || null, text: def.text, fxText: describeCard(def) };
+    })() : null,
   }) : null;
   return {
     phase: g.phase,
@@ -1247,22 +2027,27 @@ function viewFor(g, pi) {
     winnerName: g.winner != null ? g.players[g.winner].name : null,
     turnCount: g.turnCount,
     me: me ? {
-      ...pub(me),
+      ...pub(me, pi),
       customDeck: !!me.customDeck,
       hand: me.hand.map(c => {
         const def = me.cards[c.defId];
         return {
           uid: c.uid, defId: c.defId, type: def.type,
-          name: def.name, icon: def.icon, color: def.color, cost: def.cost, attr: def.attr || null,
+          name: def.name, icon: def.icon, color: def.color, cost: effCost(me, c), baseCost: def.cost, attr: def.attr || null,
           atk: def.atk, hp: def.hp, ward: !!def.ward, rush: !!def.rush,
           needsTarget: def.needsTarget || null,
           targetOptional: isTargetOptional(def),
+          choose: (() => { const fx = def.type === 'follower' ? def.fanfare : def.fx;
+            return fx && fx.choose ? { pick: fx.choose.pick, options: fx.choose.options.map(o => describeFx(o).join('、')) } : null; })(),
+          discardChoice: (() => { const fx = def.type === 'follower' ? def.fanfare : def.fx;
+            return fx && fx.discardChoice ? { min: fx.discardChoice.min, max: fx.discardChoice.max, returnToDeck: !!fx.discardChoice.returnToDeck } : null; })(),
           text: def.text,
           fxText: describeCard(def),
         };
       }),
     } : null,
-    foe: pub(foe),
+    foe: pub(foe, 1 - pi),
+    pendingChoice: g.pendingChoice && g.pendingChoice.pi === pi ? { kind: g.pendingChoice.kind, n: g.pendingChoice.n || 1 } : null,
     lastPlay: g.lastPlay,
     log: g.log.slice(-40),
   };
@@ -1270,7 +2055,7 @@ function viewFor(g, pi) {
 
 const __exports = {
   CARDS, DECK_LIST, DECK_SIZE, MAX_COPIES, TOKEN_ID, MAX_CARD_KINDS, MAX_ENERGY_CAP, ATTRS,
-  newGame, startGame, playCard, attack, endTurn, surrender, restart, viewFor,
+  newGame, startGame, playCard, attack, endTurn, surrender, restart, viewFor, resolveChoice, effCost, effAtk,
   resolveLoadout, sanitizeCardSet, sanitizeCard, validateDeck, describeFx, describeCard, isTargetOptional,
   // テスト用に内部関数も公開
   _internal: { makePlayer, makeCard, drawCards, startTurn, checkEnd, resolveDeaths, resolveFx, isStandardLoadout },

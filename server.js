@@ -182,6 +182,7 @@ wss.on('connection', (ws) => {
     if (msg.type === 'play') result = game.playCard(room.game, pi, msg.handIndex, msg.target || null);
     else if (msg.type === 'attack') result = game.attack(room.game, pi, msg.attackerUid, msg.target);
     else if (msg.type === 'end') result = game.endTurn(room.game, pi);
+    else if (msg.type === 'choice') result = game.resolveChoice(room.game, pi, msg.index, msg.uids);
     else if (msg.type === 'surrender') result = game.surrender(room.game, pi);
     else if (msg.type === 'restart') {
       if (room.game.phase === 'over') { game.restart(room.game); result = { ok: true }; }

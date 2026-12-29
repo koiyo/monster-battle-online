@@ -271,7 +271,7 @@ function unitTests() {
     place(g, 1, 'golem');
     setHand(A, ['dragon', 'meteor']); // 相手の場（ゴーレム）と重ならない手札に差し替えて検証
     const viewB = game.viewFor(g, 1);
-    const expectedKeys = ['name', 'hp', 'maxhp', 'energy', 'maxEnergy', 'handCount', 'deckCount', 'field'];
+    const expectedKeys = ['name', 'hp', 'maxhp', 'energy', 'maxEnergy', 'handCount', 'deckCount', 'field', 'fieldCard']; // fieldCardは公開情報
     check('相手ビューに手札プロパティが無い', !('hand' in viewB.foe));
     check('相手ビューは公開情報のキーだけ',
       JSON.stringify(Object.keys(viewB.foe).sort()) === JSON.stringify([...expectedKeys].sort()),
@@ -892,7 +892,7 @@ async function integrationTests() {
 
     // 2. 手札の秘匿性（通信越し）
     const bFoe = latestState(B).state.foe;
-    const expectedKeys = ['name', 'hp', 'maxhp', 'energy', 'maxEnergy', 'handCount', 'deckCount', 'field'];
+    const expectedKeys = ['name', 'hp', 'maxhp', 'energy', 'maxEnergy', 'handCount', 'deckCount', 'field', 'fieldCard']; // fieldCardは公開情報
     check('Bの受信データにAの手札情報が含まれていない',
       !('hand' in bFoe) &&
       JSON.stringify(Object.keys(bFoe).sort()) === JSON.stringify([...expectedKeys].sort()) &&

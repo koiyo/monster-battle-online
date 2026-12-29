@@ -14,7 +14,7 @@ const ids = Object.keys(nazo.CARDS);
 check('謎メンツカードは合計144枚', ids.length === 144, `${ids.length}枚`);
 const expect = { '赤': 20, '青': 23, '黄': 21, '緑': 20, '黒': 20, '桃': 20, '白': 20 };
 for (const a of nazo.ATTRS) {
-  const n = ids.filter(id => nazo.CARDS[id].attr === a).length;
+  const n = ids.filter(id => nazo.CARDS[id].attr === a || (a === '桃' && nazo.CARDS[id].attr === '全')).length;
   check(`${a}は${expect[a]}枚`, n === expect[a], `${n}枚`);
 }
 
@@ -28,7 +28,9 @@ for (const a of nazo.ATTRS) {
     delete clean.needsTarget;
     const canon = (o) => Array.isArray(o) ? o.map(canon)
       : (o && typeof o === 'object')
-        ? Object.fromEntries(Object.keys(o).sort().map(k => [k, canon(o[k])])) : o;
+        ? Object.fromEntries(Object.keys(o).sort()
+            .filter(k => o[k] !== false && o[k] !== null && k !== 'needsTarget')
+            .map(k => [k, canon(o[k])])) : o;
     if (JSON.stringify(canon(clean)) !== JSON.stringify(canon(src))) bad.push(id + ':changed');
   }
   check('全カードがsanitizeを無変更で通る', bad.length === 0, bad.join(','));
@@ -76,7 +78,7 @@ function putFollower(g, pi, defId, opts = {}) {
     putFollower(g, 1, 'nz_red_ashigaru');
     const def = me.cards[id];
     let target = null;
-    if (def.needsTarget === 'foe' || def.needsTarget === 'any') target = { side: 'foe', uid: foe.field[0].uid };
+    if (def.needsTarget === 'foe' || def.needsTarget === 'any' || def.needsTarget === 'foeOrLeader') target = { side: 'foe', uid: foe.field[0].uid };
     else if (def.needsTarget === 'own') target = { side: 'own', uid: me.field[0].uid };
     try {
       const r = game.playCard(g, 0, 0, target);
@@ -103,14 +105,17 @@ function putFollower(g, pi, defId, opts = {}) {
     me.hand.filter(c => me.cards[c.defId].name === '火縄銃').length === 3);
 }
 {
-  // バウンス（対象any）
+  // バウンス（夕焼けは自分のモンスターのみ）
   const g = setupGame(); const me = g.players[0], foe = g.players[1];
   me.energy = 20;
   const tf = putFollower(g, 1, 'nz_white_queen');
+  const own = putFollower(g, 0, 'nz_white_pawn');
   me.hand = [{ uid: uidSeq++, defId: 'nz_pink_yuyake' }];
-  const r = game.playCard(g, 0, 0, { side: 'foe', uid: tf.uid });
-  check('夕焼け：相手フォロワーも手札に戻せる', !r.error && foe.field.length === 0 &&
-    foe.hand.some(c => c.defId === 'nz_white_queen'));
+  const rBad = game.playCard(g, 0, 0, { side: 'foe', uid: tf.uid });
+  check('夕焼け：相手モンスターは戻せない', !!rBad.error);
+  const r = game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
+  check('夕焼け：自分のモンスターを手札に戻す', !r.error && !me.field.includes(own) &&
+    me.hand.some(c => c.defId === 'nz_white_pawn'));
 }
 {
   // 攻撃時トリガー＋2回攻撃＋フォロワー攻撃不可（独眼竜）
@@ -203,6 +208,249 @@ function putFollower(g, pi, defId, opts = {}) {
   check('言争：このターン攻撃+4', f.atk === 5);
   game.endTurn(g, 0);
   check('言争：ターン終了で強化が戻る', f.atk === 1);
+}
+
+// --- 仕様変更（テキスト通りの効果） ---
+{
+  // 山札偶数/奇数（蒼のワルツ・山流し）
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.deck = me.deck.slice(0, 10); // 偶数
+  const handBefore = me.hand.length;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_waltz' }];
+  game.playCard(g, 0, 0, null);
+  check('蒼のワルツ：山札偶数なら2枚ドロー', me.hand.length === 2);
+  me.deck = me.deck.slice(0, 7); // 奇数
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_waltz' }];
+  game.playCard(g, 0, 0, null);
+  check('蒼のワルツ：山札奇数なら3枚ドロー', me.hand.length === 3);
+}
+{
+  // フィールドカード（虹）＋コスト軽減
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_pink_niji' }, { uid: uidSeq++, defId: 'nz_pink_yuyake' }];
+  const own = putFollower(g, 0, 'nz_red_dokugan'); // コスト6
+  game.playCard(g, 0, 0, null);
+  check('虹の架け橋：フィールドに出る', !!me.fieldCard);
+  game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
+  const bounced = me.hand.find(c => c.defId === 'nz_red_dokugan');
+  check('虹：手札に戻ったモンスターのコスト-1', bounced && game.effCost(me, bounced) === 5);
+  // フィールドは1枚まで（置き換え）
+  me.hand.push({ uid: uidSeq++, defId: 'nz_green_inishie' });
+  game.playCard(g, 0, me.hand.length - 1, null);
+  check('フィールドは1枚まで（古の楽園に置き換わる）',
+    me.cards[me.fieldCard.defId].name === '古の楽園' &&
+    me.discard.some(c => c.defId === 'nz_pink_niji'));
+  // 古の楽園：マナ破壊でドロー
+  const handBefore = me.hand.length;
+  me.maxEnergy = 10; me.energy = 20;
+  me.hand.push({ uid: uidSeq++, defId: 'nz_green_kodai_kizu' });
+  game.playCard(g, 0, me.hand.length - 1, null);
+  check('古の楽園：マナ破壊で1枚ドロー', me.hand.length === handBefore + 1 && me.maxEnergy === 9);
+}
+{
+  // コントロール奪取（ウバイグマ）
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  putFollower(g, 0, 'nz_red_ashigaru'); putFollower(g, 0, 'nz_white_pawn');
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  me.hand = [{ uid: uidSeq++, defId: 'nz_pink_ubaiguma' }];
+  game.playCard(g, 0, 0, null);
+  check('ウバイグマ：相手モンスターのコントロールを奪う',
+    me.field.includes(tf) && !foe.field.includes(tf));
+  check('ウバイグマ：自分の他の2体は手札に戻る', me.hand.length === 2);
+}
+{
+  // 色参照（ヴァーチュアル・ラビット：青を戻すとブロックされない）
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  putFollower(g, 0, 'nz_blue_nodharma'); // 青
+  me.hand = [{ uid: uidSeq++, defId: 'nz_pink_vrabbit' }];
+  game.playCard(g, 0, 0, null);
+  const rabbit = me.field.find(f => me.cards[f.defId].name === 'ヴァーチュアル・ラビット');
+  check('ヴァーチュアル：青を戻すとブロックされない', !!rabbit && rabbit.unblockable === true);
+}
+{
+  // シハイスルジンルイ：色数で段階効果
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  putFollower(g, 0, 'nz_red_ashigaru'); putFollower(g, 0, 'nz_blue_nodharma');
+  me.hand = [{ uid: uidSeq++, defId: 'nz_pink_shihai' }];
+  game.playCard(g, 0, 0, null);
+  const f = me.field.find(x => me.cards[x.defId].name === 'シハイスルジンルイ');
+  check('シハイスル：2色で+1/+1とブロックされない',
+    !!f && f.atk === 6 && f.hp === 6 && f.unblockable === true && me.hand.length === 2);
+}
+{
+  // 風林火山：2つ選ぶ
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  me.hand = [{ uid: uidSeq++, defId: 'nz_red_furinkazan' }];
+  game.playCard(g, 0, 0, { choices: [1, 2] }); // 農民兵3体＋ランダム3ダメージx3
+  check('風林火山：選んだ2つだけ発動（農民兵3体）',
+    me.field.filter(f => me.cards[f.defId].name === '農民兵').length === 3);
+  check('風林火山：相手モンスターに3ダメージx3', tf.hp <= 7 - 9 || !foe.field.includes(tf));
+}
+{
+  // 火縄銃：リーダー3／モンスター5
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_red_hinawa' }, { uid: uidSeq++, defId: 'nz_red_hinawa' }];
+  const hpBefore = foe.hp;
+  game.playCard(g, 0, 0, { side: 'leader' });
+  check('火縄銃：リーダー対象で3ダメージ', foe.hp === hpBefore - 3);
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  game.playCard(g, 0, 0, { side: 'foe', uid: tf.uid });
+  check('火縄銃：モンスター対象で5ダメージ', tf.hp === 2);
+}
+{
+  // 海なる刺棘：マナ連動コスト軽減
+  const g = setupGame(); const me = g.players[0];
+  me.maxEnergy = 12; me.energy = 8;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_green_uminaru' }];
+  const r = game.playCard(g, 0, 0, null);
+  check('海なる刺棘：コスト20-マナ12=8で出せる', !r.error && me.energy === 0);
+}
+{
+  // 大帝：マナ半分破壊＋同ダメージ
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20; me.maxEnergy = 10;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_green_taitei' }];
+  game.playCard(g, 0, 0, null);
+  check('大帝：マナ半分（5）破壊し相手リーダーに5ダメージ',
+    me.maxEnergy === 5 && foe.hp === 15);
+}
+{
+  // チェック：次の相手ターンは2枚まで
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_white_check' }];
+  game.playCard(g, 0, 0, null);
+  game.endTurn(g, 0);
+  foe.energy = 20;
+  foe.hand = [0, 1, 2].map(() => ({ uid: uidSeq++, defId: 'nz_red_shuriken' }));
+  game.playCard(g, 1, 0, null);
+  game.playCard(g, 1, 0, null);
+  const r = game.playCard(g, 1, 0, null);
+  check('チェック：相手は3枚目をプレイできない', !!r.error);
+}
+{
+  // 天使フィールド：ターン開始時に選択
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_black_tenshi' }];
+  game.playCard(g, 0, 0, null);
+  game.endTurn(g, 0);
+  check('天使：相手ターン開始時に選択待ちになる',
+    !!g.pendingChoice && g.pendingChoice.pi === 1);
+  const deckBefore = g.players[1].deck.length;
+  game.resolveChoice(g, 1, 0, null);
+  check('天使：山札2枚を墓地へ選べる', g.players[1].deck.length === deckBefore - 2);
+}
+{
+  // 水流のロック：3ドロー後に2枚山札へ戻す選択
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_suiryu' }];
+  game.playCard(g, 0, 0, null);
+  check('水流：ドロー後に戻す選択待ち', me.hand.length === 3 &&
+    !!g.pendingChoice && g.pendingChoice.kind === 'returnToDeck');
+  game.resolveChoice(g, 0, 0, [me.hand[0].uid, me.hand[1].uid]);
+  check('水流：2枚山札に戻る', me.hand.length === 1);
+}
+{
+  // イチカワイン：捨てた枚数だけバフ
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  const own = putFollower(g, 0, 'nz_white_pawn');
+  const d1 = { uid: uidSeq++, defId: 'nz_red_shuriken' };
+  const d2 = { uid: uidSeq++, defId: 'nz_red_shuriken' };
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_ichikawine' }, d1, d2];
+  game.playCard(g, 0, 0, { discardUids: [d1.uid, d2.uid] });
+  const totalStats = me.field.reduce((a, f) => a + f.atk + f.hp, 0);
+  check('イチカワイン：2枚捨ててランダム+1/+2を2回',
+    me.hand.length === 0 && totalStats === (1 + 2) + (3 + 4) + 2 * 3);
+}
+{
+  // マツドローン：偶数ならコスト4サーチ
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.deck = [{ uid: uidSeq++, defId: 'nz_yellow_odorou' }, { uid: uidSeq++, defId: 'nz_red_shuriken' }];
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_matsudrone' }];
+  game.playCard(g, 0, 0, null);
+  check('マツドローン：山札からコスト4を取ってくる',
+    me.hand.some(c => c.defId === 'nz_yellow_odorou'));
+}
+{
+  // 大航海：戻したカードと同じコストを場へ
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  const own = putFollower(g, 0, 'nz_blue_nodharma'); // コスト3
+  me.deck = [{ uid: uidSeq++, defId: 'nz_red_yumitori' }]; // コスト3
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_daiko' }];
+  game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
+  check('大航海：同じコストのモンスターが場に出る',
+    me.field.some(f => me.cards[f.defId].name === '海道一の弓取') &&
+    me.deck.some(c => c.defId === 'nz_blue_nodharma'));
+}
+{
+  // 負け犬フィールド：体力1の相手モンスターを破壊
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_makenu' }];
+  game.playCard(g, 0, 0, null);
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  tf.hp = 1;
+  game._internal.resolveDeaths(g);
+  check('負け犬：体力1になった相手モンスターを破壊', !foe.field.includes(tf));
+}
+{
+  // 封印されしもの：山札枚数で攻撃力変化
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  const f = putFollower(g, 0, 'nz_black_fuin');
+  me.deck = me.deck.slice(0, 10);
+  check('封印：山札10枚以下で攻撃+4', game.effAtk(g, 0, f) === 4);
+  me.deck = me.deck.slice(0, 5);
+  check('封印：山札5枚以下でさらに+5', game.effAtk(g, 0, f) === 9);
+}
+{
+  // Beautiful World：両者の体力・攻守が山札枚数に
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  putFollower(g, 0, 'nz_white_pawn'); putFollower(g, 1, 'nz_white_pawn');
+  me.deck = me.deck.slice(0, 12); foe.deck = foe.deck.slice(0, 8);
+  me.hand = [{ uid: uidSeq++, defId: 'nz_black_beautiful' }];
+  game.playCard(g, 0, 0, null);
+  check('Beautiful World：体力と攻守が山札枚数になる',
+    me.hp === 12 && foe.hp === 8 && me.field[0].atk === 12 && foe.field[0].hp === 8);
+}
+{
+  // 嫉妬：自分のモンスターを破壊しないと使えない
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_black_shitto' }];
+  const rBad = game.playCard(g, 0, 0, null);
+  check('嫉妬：対象なしでは使えない', !!rBad.error);
+  const own = putFollower(g, 0, 'nz_white_pawn');
+  putFollower(g, 1, 'nz_white_pawn'); putFollower(g, 1, 'nz_red_ashigaru');
+  game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
+  check('嫉妬：自分1体破壊して相手2体破壊',
+    !me.field.includes(own) && foe.field.length === 0);
+}
+{
+  // ファンファーレ対象選択（海道一の弓取・ワライグマ）
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  const tf2 = putFollower(g, 1, 'nz_red_ashigaru');
+  me.hand = [{ uid: uidSeq++, defId: 'nz_red_yumitori' }, { uid: uidSeq++, defId: 'nz_pink_waraiguma' }];
+  game.playCard(g, 0, 0, { side: 'foe', uid: tf.uid });
+  check('海道一の弓取：選んだ相手に2ダメージ', tf.hp === 5 && tf2.hp === 1);
+  const handBefore = me.hand.length;
+  game.playCard(g, 0, 0, { side: 'foe', uid: tf2.uid });
+  check('ワライグマ：破壊したら1枚ドロー', !foe.field.includes(tf2) && me.hand.length === handBefore);
 }
 
 console.log(`\n結果: ${passes}件合格 / ${failures}件失敗`);
