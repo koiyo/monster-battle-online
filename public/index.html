@@ -494,10 +494,14 @@ function doChoice(index, uids) {
 let pendingShownKey = '';
 function maybeShowPendingChoice(st) {
   if (!st.pendingChoice || st.phase !== 'playing') { pendingShownKey = ''; return; }
-  const key = `${st.turnCount}-${st.pendingChoice.kind}-${st.me.hand.length}-${st.me.deckCount}`;
+  const key = `${st.turnCount}-${st.pendingChoice.kind}-${st.me.hand.length}-${st.me.deckCount}-${st.foe ? st.foe.field.map(f => f.uid + ':' + f.hp).join(',') : ''}`;
   if (pendingShownKey === key) return;
   pendingShownKey = key;
-  if (st.pendingChoice.kind === 'tenshi') {
+  if (st.pendingChoice.kind === 'dmgChoiceFoe') {
+    const labels = st.foe.field.map(f => `${f.icon} ${f.name}（⚔${f.atk} ❤${f.hp}）`);
+    showChoiceModal(`${st.pendingChoice.sourceName ? st.pendingChoice.sourceName + '：' : ''}相手モンスター1体に${st.pendingChoice.amount}ダメージ`,
+      labels, { min: 1, max: 1 }, (idxs) => doChoice(0, [st.foe.field[idxs[0]].uid]), false);
+  } else if (st.pendingChoice.kind === 'tenshi') {
     showChoiceModal('天使の選択（1つ選ぶ）',
       ['自分の山札を2枚墓地へ送る', '自分のモンスター1体を破壊し、相手モンスターにランダム+2/+2を2回'],
       { min: 1, max: 1 }, (idxs) => doChoice(idxs[0], null), false);
@@ -597,7 +601,7 @@ function minionHtml(f, side) {
       const wards = cur.foe.field.filter(x => x.ward);
       if (!wards.length || f.ward) cls += ' targetable';
     }
-    if (sel.kind === 'spell' && sel.needsTarget === 'foe' && side === 'foe') cls += ' targetable';
+    if (sel.kind === 'spell' && (sel.needsTarget === 'foe' || sel.needsTarget === 'foeOrLeader') && side === 'foe') cls += ' targetable';
     if (sel.kind === 'spell' && sel.needsTarget === 'own' && side === 'me') cls += ' targetable';
     if (sel.kind === 'spell' && sel.needsTarget === 'any') cls += ' targetable';
   }
@@ -817,8 +821,12 @@ function aiStep() {
   const me = lg.players[1], foe = lg.players[0];
   const myDef = (c) => me.cards[c.defId];
   const affordable = (c) => LG_effCost(me, c) <= me.energy;
+  if (lg.pendingChoice && lg.pendingChoice.pi !== 1) return; // プレイヤーの選択待ち（死亡時対象選択など）
   if (lg.pendingChoice && lg.pendingChoice.pi === 1) {
-    LG_resolveChoice(lg, 1, 0, null);
+    if (lg.pendingChoice.kind === 'dmgChoiceFoe') {
+      const t = foe.field.filter(f => f.hp > 0).reduce((a, b) => (!a || b.atk > a.atk ? b : a), null);
+      LG_resolveChoice(lg, 1, 0, t ? [t.uid] : null);
+    } else LG_resolveChoice(lg, 1, 0, null);
     afterLocal();
     return scheduleAi();
   }
@@ -966,10 +974,12 @@ const FX_KIND_FOLLOWER = [
 // ファンファーレでは「付与」も選べる（ラストワードの中では対象を選べないので付けられない）
 const FX_KIND_FANFARE = [
   ...FX_KIND_FOLLOWER,
+  ['dmgTarget', '対象の相手フォロワーにダメージ'],
+  ['dmgTargetOrLeader', '相手リーダーか相手フォロワーにダメージ（数値2つ）'],
   ['grantLastwords', '付与：自分のフォロワーにラストワードを追加'],
 ];
 const FX_KIND_SPELL = [
-  ['dmgTarget', '対象の相手フォロワーにダメージ'], ['destroyTarget', '対象の相手フォロワーを破壊'],
+  ['dmgTarget', '対象の相手フォロワーにダメージ'], ['dmgTargetOrLeader', '相手リーダーか相手フォロワーにダメージ（数値2つ）'], ['destroyTarget', '対象の相手フォロワーを破壊'],
   ['buffTarget', '対象の自分のフォロワーを強化（攻／体）'], ['dmgLeader', '相手リーダーにダメージ'],
   ['healLeader', '自分リーダーを回復'], ['draw', 'カードを引く'], ['dmgAllFoe', '相手フォロワー全体にダメージ'],
   ['grantLastwords', '付与：自分のフォロワーにラストワードを追加'],
@@ -981,7 +991,7 @@ const GRANT_INNER_KINDS = [
 ];
 // 効果は複数付けられる：UIでは「効果の行（種類＋数値）」のリストとして編集する。
 const MAX_FX_ROWS = 4; // 1つの効果スロット（ファンファーレ等）に付けられる効果の上限
-const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'destroyTarget', 'buffTarget', 'grantLastwords'];
+const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'dmgTargetOrLeader', 'destroyTarget', 'buffTarget', 'grantLastwords'];
 function fxToRows(fx) {
   if (!fx) return [];
   const rows = [];
@@ -989,6 +999,7 @@ function fxToRows(fx) {
     if (kind === 'summon') { if (fx.summon) rows.push({ kind, val: fx.summon, val2: 0 }); }
     else if (kind === 'destroyTarget') { if (fx.destroyTarget) rows.push({ kind, val: 0, val2: 0 }); }
     else if (kind === 'buffTarget') { if (fx.buffTarget) rows.push({ kind, val: fx.buffTarget[0], val2: fx.buffTarget[1] }); }
+    else if (kind === 'dmgTargetOrLeader') { if (fx.dmgTargetOrLeader) rows.push({ kind, val: fx.dmgTargetOrLeader[0], val2: fx.dmgTargetOrLeader[1] }); }
     else if (kind === 'grantLastwords') {
       if (fx.grantLastwords) {
         const gk = GRANT_INNER_KINDS.map(([v]) => v).find(k => fx.grantLastwords[k]);
@@ -1006,6 +1017,7 @@ function rowsToFx(rows) {
     if (r.kind === 'summon') { const n = parseInt(r.val, 10); fx.summon = Number.isNaN(n) || n === 0 ? 1 : n; }
     else if (r.kind === 'destroyTarget') fx.destroyTarget = true;
     else if (r.kind === 'buffTarget') fx.buffTarget = [parseInt(r.val, 10) || 0, parseInt(r.val2, 10) || 0];
+    else if (r.kind === 'dmgTargetOrLeader') { const v = parseInt(r.val, 10) || 0; const v2 = parseInt(r.val2, 10); fx.dmgTargetOrLeader = [v, Number.isNaN(v2) || v2 === 0 ? v : v2]; }
     else if (r.kind === 'grantLastwords') {
       const gv = parseInt(r.gval, 10);
       if (r.gkind && !Number.isNaN(gv) && gv !== 0) { const inner = {}; inner[r.gkind] = gv; fx.grantLastwords = inner; }
@@ -1040,7 +1052,7 @@ function fxRowsHtml(id, slot, label, kinds) {
       ? `<select id="edf-${esc(id)}-${slot}-${i}-gkind" title="付与するラストワードの効果">${optionsHtml(GRANT_INNER_KINDS, r.gkind || 'dmgLeader')}</select>
       <input type="number" id="edf-${esc(id)}-${slot}-${i}-gval" value="${r.gval != null ? r.gval : 1}" min="-15" max="15" title="付与する効果の数値">`
       : `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val" value="${r.val}" min="-15" max="15" title="数値（マイナスも可）">
-      ${slot === 'fx' ? `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val2" value="${r.val2}" min="-10" max="10" title="強化・弱体化の体力分（強化のときだけ）">` : ''}`;
+      ${(slot === 'fx' || slot === 'ff') ? `<input type="number" id="edf-${esc(id)}-${slot}-${i}-val2" value="${r.val2}" min="-15" max="15" title="2つ目の数値（強化の体力分／モンスター対象時のダメージ）">` : ''}`;
     return `<div class="fx-row">
       <select id="edf-${esc(id)}-${slot}-${i}-kind">${optionsHtml(kinds, r.kind)}</select>
       ${mid}
@@ -1182,7 +1194,7 @@ function renderEditor() {
       ${fxRowsHtml(id, 'ff', 'ファンファーレ（出たとき）― 効果は複数付けられます。数値はマイナスも可（意味が反転します）。「付与」は場の自分のフォロワーにラストワードを追加します', FX_KIND_FANFARE)}
       ${fxRowsHtml(id, 'lw', 'ラストワード（倒れたとき）― 効果は複数付けられます。数値はマイナスも可', FX_KIND_FOLLOWER)}`;
     } else {
-      extra = fxRowsHtml(id, 'fx', '効果 ― 複数付けられます。数値はマイナスも可（ダメージ↔回復など意味が反転）。2つ目の数値は「強化・弱体化」の体力分です', FX_KIND_SPELL);
+      extra = fxRowsHtml(id, 'fx', '効果 ― 複数付けられます。数値はマイナスも可（ダメージ↔回復など意味が反転）。2つ目の数値は「強化・弱体化」の体力分、または「相手リーダーか相手フォロワー」のモンスター対象時のダメージです', FX_KIND_SPELL);
     }
     const actions = `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
       <button type="button" class="btn small" data-dup="${esc(id)}">複製</button>

@@ -125,7 +125,7 @@ const FX_NUM = { // 数値効果: キー -> 絶対値の上限
   setHpAll: 20, setHpOwnAll: 20, setHpRandomFoe: 20,
   destroyOwnCountThenDestroyAllFoe: 5, sacrificeOwnDestroyFoe: 5,
   playLimitFoeNextTurn: 9, grantTempOnAttackLeaderDmgWhite: 10,
-  healWhiteOwn: 10, bounceFoeAtkAtMost: 15, dmgAllOwn: 10, bounceRandomFoeToDeck: 5,
+  healWhiteOwn: 10, bounceFoeAtkAtMost: 15, dmgAllOwn: 10, bounceRandomFoeToDeck: 5, dmgChoiceFoe: 15,
 };
 const FX_BOOL = ['destroyAllFoe', 'destroyAllOther', 'bounceAllFoe', 'bounceAll',
   'bounceOwnAllOther', 'tapAllFoe', 'readyAllOwn', 'rushAllOwn', 'shieldLeader',
@@ -287,6 +287,7 @@ function describeFx(fx) {
   if (fx.healAllOwn) out.push(`自分のフォロワー全体を${fx.healAllOwn}回復`);
   if (fx.healSelf) out.push(`このフォロワーを${fx.healSelf}回復`);
   if (fx.dmgRandomFoe) out.push(`相手フォロワーにランダムに${fx.dmgRandomFoe[0]}ダメージを${fx.dmgRandomFoe[1]}回`);
+  if (fx.dmgChoiceFoe) out.push(`相手モンスター1体を選んで${fx.dmgChoiceFoe}ダメージ`);
   if (fx.dmgRandomAll) out.push(`場のフォロワーにランダムに${fx.dmgRandomAll[0]}ダメージを${fx.dmgRandomAll[1]}回`);
   if (fx.dmgRandomOwn) out.push(`自分のフォロワーにランダムに${fx.dmgRandomOwn[0]}ダメージを${fx.dmgRandomOwn[1]}回`);
   if (fx.destroyAllFoe) out.push('相手フォロワー全体を破壊');
@@ -645,6 +646,7 @@ function newGame(name1, loadout1) {
     turnCount: 0,
     winner: null,
     pendingChoice: null, // { pi, kind } 選択待ち（天使のフィールド効果など）
+    pendingQueue: [], // 選択待ちが重なった場合の待ち行列（死亡時対象選択など）
     lastPlay: null, // { who, name, text }
     log: [],
   };
@@ -764,7 +766,7 @@ function startTurn(g, isFirst) {
   // フィールドカード：天使（各プレイヤーのターン開始時に選択）
   const tenshi = g.players.some(p => p.fieldCard && p.cards[p.fieldCard.defId] &&
     p.cards[p.fieldCard.defId].fieldKind === 'tenshi');
-  if (tenshi && g.phase === 'playing') g.pendingChoice = { pi: g.turn, kind: 'tenshi' };
+  if (tenshi && g.phase === 'playing') enqueueChoice(g, { pi: g.turn, kind: 'tenshi' });
   // 相手ターン中オーラ（フィッシャー等）：相手の場のモンスターをこのターン強化
   const foeP2 = g.players[1 - g.turn];
   for (const f of foeP2.field.slice()) {
@@ -892,6 +894,22 @@ function onManaDestroyed(g, pi, n) {
   if (fdef && fdef.fieldKind === 'paradise') {
     drawCards(g, me, n, false);
     addLog(g, `${fdef.name}： マナ破壊で${n}枚ドロー`);
+  }
+}
+
+// 選択待ちを積む（既に選択待ちがあれば待ち行列へ）。
+function enqueueChoice(g, choice) {
+  if (!g.pendingQueue) g.pendingQueue = [];
+  if (g.pendingChoice) g.pendingQueue.push(choice);
+  else g.pendingChoice = choice;
+}
+// 次の選択待ちへ進める。対象がいなくなったダメージ選択は不発として飛ばす。
+function advanceChoice(g) {
+  if (!g.pendingQueue) g.pendingQueue = [];
+  g.pendingChoice = g.pendingQueue.shift() || null;
+  while (g.pendingChoice && g.pendingChoice.kind === 'dmgChoiceFoe' &&
+         !aliveField(g.players[1 - g.pendingChoice.pi]).length) {
+    g.pendingChoice = g.pendingQueue.shift() || null;
   }
 }
 
@@ -1140,7 +1158,7 @@ function resolveFx(g, pi, fx, ctx) {
   if (fx.drawThenChoice) {
     drawCards(g, me, fx.drawThenChoice.draw, false);
     parts.push(`${fx.drawThenChoice.draw}枚ドロー`);
-    g.pendingChoice = { pi, kind: fx.drawThenChoice.returnToDeck ? 'returnToDeck' : 'discardFromHand', n: fx.drawThenChoice.n };
+    enqueueChoice(g, { pi, kind: fx.drawThenChoice.returnToDeck ? 'returnToDeck' : 'discardFromHand', n: fx.drawThenChoice.n });
   }
   if (fx.tapAllOwn) { for (const t of aliveField(me)) { t.tapped = true; t.attacked = true; } parts.push('自分のモンスターはこのターン攻撃できない'); }
   if (fx.readyOtherOwn) {
@@ -1271,6 +1289,15 @@ function resolveFx(g, pi, fx, ctx) {
     if (hit) parts.push(`${label}にランダムに ${spec[0]} ダメージ×${hit}`);
   };
   randDmg(() => aliveField(foe), fx.dmgRandomFoe, '相手フォロワー');
+  if (fx.dmgChoiceFoe) {
+    // テキストが「相手のモンスター1体に○ダメージ」のトリガー効果（幼生ゴーマの死亡時など）。
+    // ランダムではなく、効果の持ち主が対象を選ぶ選択待ちにする。対象不在なら不発。
+    if (aliveField(foe).length) {
+      enqueueChoice(g, { pi, kind: 'dmgChoiceFoe', amount: fx.dmgChoiceFoe,
+        sourceName: ctx.sourceF ? nameOf(me, ctx.sourceF) : null });
+      parts.push(`相手モンスター1体を選んで${fx.dmgChoiceFoe}ダメージ`);
+    }
+  }
   randDmg(() => aliveField(me), fx.dmgRandomOwn, '自分のフォロワー');
   randDmg(() => aliveField(me).concat(aliveField(foe)), fx.dmgRandomAll, '場のフォロワー');
   if (fx.destroyAllFoe && foe.field.length) {
@@ -1572,7 +1599,7 @@ function playCard(g, pi, handIndex, target) {
   if (!card) return { error: 'そのカードはありません' };
   const def = me.cards[card.defId];
   if (!def) return { error: 'そのカードはありません' };
-  if (g.pendingChoice && g.pendingChoice.pi === pi) return { error: '先に選択をしてください' };
+  if (g.pendingChoice) return { error: '先に選択をしてください' };
   if (me.playLimit != null && me.playsThisTurn >= me.playLimit) {
     return { error: `このターンは${me.playLimit}枚までしかカードを使えません` };
   }
@@ -1819,7 +1846,20 @@ function resolveChoice(g, pi, index, uids) {
   const foe = g.players[1 - pi];
   const kind = g.pendingChoice.kind;
   const n = g.pendingChoice.n || 1;
-  g.pendingChoice = null;
+  const amount = g.pendingChoice.amount || 0;
+  const sourceName = g.pendingChoice.sourceName || null;
+  if (kind === 'dmgChoiceFoe') {
+    const uid = Array.isArray(uids) ? uids[0] : null;
+    const t = aliveField(foe).find(f => f.uid === uid);
+    if (!t) return { error: '対象の相手モンスターを選んでください' };
+    advanceChoice(g);
+    t.hp -= amount;
+    addLog(g, `${sourceName ? sourceName + '： ' : ''}${foe.cards[t.defId].name} に ${amount} ダメージ`);
+    resolveDeaths(g);
+    checkEnd(g);
+    return { ok: true };
+  }
+  advanceChoice(g);
   if (kind === 'returnToDeck' || kind === 'discardFromHand') {
     let list = Array.isArray(uids) ? uids.slice(0, n) : [];
     if (!list.length) list = shuffle(me.hand.slice()).slice(0, n).map(c => c.uid);
@@ -1871,7 +1911,7 @@ function attack(g, pi, attackerUid, target) {
   if (atk.sick && !(atkDef.rushVsFollower && target.type === 'follower')) {
     return { error: '出したターンには攻撃できません（召喚酔い）' };
   }
-  if (g.pendingChoice && g.pendingChoice.pi === pi) return { error: '先に選択をしてください' };
+  if (g.pendingChoice) return { error: '先に選択をしてください' };
   if (atk.attacked) return { error: 'このフォロワーはすでに攻撃しました' };
   if (effAtk(g, pi, atk) <= 0) return { error: '攻撃力が0のモンスターは攻撃できません' };
   if (target.type === 'leader' && atkDef.cantAttackLeader) return { error: 'このフォロワーはリーダーを攻撃できません' };
@@ -1961,7 +2001,7 @@ function attack(g, pi, attackerUid, target) {
 function endTurn(g, pi) {
   if (g.phase !== 'playing') return { error: 'ゲームが始まっていません' };
   if (pi !== g.turn) return { error: '相手のターンです' };
-  if (g.pendingChoice && g.pendingChoice.pi === pi) return { error: '先に選択をしてください' };
+  if (g.pendingChoice) return { error: '先に選択をしてください' };
   const me = g.players[pi];
   // ターン終了時トリガー
   for (const f of me.field.slice()) {
@@ -2097,7 +2137,7 @@ function viewFor(g, pi) {
       }),
     } : null,
     foe: pub(foe, 1 - pi),
-    pendingChoice: g.pendingChoice && g.pendingChoice.pi === pi ? { kind: g.pendingChoice.kind, n: g.pendingChoice.n || 1 } : null,
+    pendingChoice: g.pendingChoice && g.pendingChoice.pi === pi ? { kind: g.pendingChoice.kind, n: g.pendingChoice.n || 1, amount: g.pendingChoice.amount || 0, sourceName: g.pendingChoice.sourceName || null } : null,
     lastPlay: g.lastPlay,
     log: g.log.slice(-40),
   };

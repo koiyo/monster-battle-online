@@ -20,7 +20,7 @@
   }
   // トークン／生成カードの定義（埋め込み用）
   const ashigaru = F('赤', '足軽', '🪖', 1, 1, 1, 'スピードアタッカー', { rush: true });
-  const shuriken = S('赤', '手裏剣', '✴️', 1, '相手に1ダメージ。', { dmgLeader: 1 });
+  const shuriken = S('赤', '手裏剣', '✴️', 1, '相手に1ダメージ（相手リーダーか相手モンスター1体を選ぶ）。', { dmgTargetOrLeader: [1, 1] });
   const ryugen = S('赤', '流言', '🗣️', 5, '相手のモンスターを2体タップする。さらにこのターン中、そのモンスターの攻撃-3。',
     { tapRandomFoe: 2, buffRandomFoe: [-3, 0, 2] });
   const hino = S('赤', '火縄銃', '🔫', 4, '相手に3ダメージ。モンスターを対象にした場合、+2ダメージ。', { dmgTargetOrLeader: [3, 5] });
@@ -44,7 +44,7 @@
   const hirutobi = F('黄', '昼鳶', '🦅', 1, 1, 1, '死亡時　ランダムな自分のモンスターを+1/+1する',
     { lastwords: { buffRandomOwn: [1, 1, 1] } });
   const yosei = F('黒', '幼生ゴーマ', '🪲', 3, 4, 1, '死亡時　このターン、相手のモンスター1体に1ダメージ',
-    { lastwords: { dmgRandomFoe: [1, 1] } });
+    { lastwords: { dmgChoiceFoe: 1 } });
   const shinkairuka = Object.assign(
     F('桃', 'シンカイルカ', '🐬', 1, 1, 2, 'このモンスターの色はすべてである。死亡時　自分の手札を1枚選んで捨てる。',
       { lastwords: { discardChoice: { min: 1, max: 1 } } }),

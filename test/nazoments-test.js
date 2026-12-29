@@ -332,9 +332,9 @@ function putFollower(g, pi, defId, opts = {}) {
   game.endTurn(g, 0);
   foe.energy = 20;
   foe.hand = [0, 1, 2].map(() => ({ uid: uidSeq++, defId: 'nz_red_shuriken' }));
-  game.playCard(g, 1, 0, null);
-  game.playCard(g, 1, 0, null);
-  const r = game.playCard(g, 1, 0, null);
+  game.playCard(g, 1, 0, { side: 'leader' });
+  game.playCard(g, 1, 0, { side: 'leader' });
+  const r = game.playCard(g, 1, 0, { side: 'leader' });
   check('チェック：相手は3枚目をプレイできない', !!r.error);
 }
 {
@@ -488,6 +488,78 @@ function putFollower(g, pi, defId, opts = {}) {
   const rBad = game.playCard(g, 0, 0, { choices: [1] });
   check('斜陽：体力1側は対象なしでは発動できない', !!rBad.error);
 }
+
+{
+  // 手裏剣：「相手に1ダメージ」はリーダー／相手モンスター1体を選べる
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_red_shuriken' },
+             { uid: uidSeq++, defId: 'nz_red_shuriken' },
+             { uid: uidSeq++, defId: 'nz_red_shuriken' }];
+  const view = game.viewFor(g, 0).me.hand[0];
+  check('手裏剣：対象選択はリーダー／相手モンスター', view.needsTarget === 'foeOrLeader');
+  const rBad = game.playCard(g, 0, 0, null);
+  check('手裏剣：対象なしでは使えない', !!rBad.error);
+  const hpBefore = foe.hp;
+  const r1 = game.playCard(g, 0, 0, { side: 'leader' }); // 相手モンスター不在でもリーダーを選べる
+  check('手裏剣：相手モンスター不在でもリーダーに1ダメージ', !r1.error && foe.hp === hpBefore - 1);
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  const tf2 = putFollower(g, 1, 'nz_red_ashigaru');
+  const r2 = game.playCard(g, 0, 0, { side: 'foe', uid: tf.uid });
+  check('手裏剣：選んだ相手モンスター1体に1ダメージ（他は無傷）',
+    !r2.error && tf.hp === 6 && tf2.hp === 1 && foe.hp === hpBefore - 1);
+  const own = putFollower(g, 0, 'nz_white_pawn');
+  const r3 = game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
+  check('手裏剣：自分のモンスターは対象にできない', !!r3.error);
+}
+{
+  // 幼生ゴーマ：死亡時はランダムではなく相手モンスター1体を選んで1ダメージ
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  const yosei = putFollower(g, 0, 'nz_black_yosei');
+  const tf = putFollower(g, 1, 'nz_white_queen');
+  const tf2 = putFollower(g, 1, 'nz_red_ashigaru');
+  yosei.hp = 0;
+  game._internal.resolveDeaths(g);
+  check('幼生ゴーマ：死亡時に対象選択待ちになる（まだ誰も傷つかない）',
+    !!g.pendingChoice && g.pendingChoice.kind === 'dmgChoiceFoe' && g.pendingChoice.pi === 0 &&
+    tf.hp === 7 && tf2.hp === 1);
+  const view = game.viewFor(g, 0);
+  check('幼生ゴーマ：選択待ちが持ち主にだけ届く',
+    !!view.pendingChoice && view.pendingChoice.amount === 1 && !game.viewFor(g, 1).pendingChoice);
+  const rBad = game.resolveChoice(g, 0, 0, [999999999]);
+  check('幼生ゴーマ：いない対象では解決できない', !!rBad.error && !!g.pendingChoice);
+  const r = game.resolveChoice(g, 0, 0, [tf.uid]);
+  check('幼生ゴーマ：選んだ相手モンスター1体に1ダメージ',
+    !r.error && tf.hp === 6 && tf2.hp === 1 && !g.pendingChoice);
+  // 相手モンスター不在なら不発で選択待ちにならない
+  const g2 = setupGame();
+  const y2 = putFollower(g2, 0, 'nz_black_yosei');
+  y2.hp = 0;
+  game._internal.resolveDeaths(g2);
+  check('幼生ゴーマ：相手モンスター不在なら選択待ちにならない', !g2.pendingChoice);
+}
+{
+  // 単体ダメージ対象必須スペルは対象不在で使えない（ノーマルC／ファイアボール相当）
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_blue_normalc' }];
+  const r = game.playCard(g, 0, 0, null);
+  check('ノーマルC：場にモンスターがいなければ使えない', !!r.error);
+}
+
+
+{
+  // 作成カード：ファンファーレ単体ダメージ／リーダーかモンスター選択が保持され発動する
+  const ff = game.sanitizeCard({ type: 'follower', name: '狙撃手', cost: 3, atk: 2, hp: 2,
+    fanfare: { dmgTarget: 2 } }, 'custom_sniper');
+  check('作成カード：登場時に対象の相手モンスターへダメージを選べる形で保持される',
+    !!ff && ff.needsTarget === 'foe' && ff.fanfare.dmgTarget === 2);
+  const sp = game.sanitizeCard({ type: 'spell', name: '選択弾', cost: 2,
+    fx: { dmgTargetOrLeader: [2, 3] } }, 'custom_choice_shot');
+  check('作成カード：リーダーか相手モンスターを選ぶダメージが保持される',
+    !!sp && sp.needsTarget === 'foeOrLeader' && JSON.stringify(sp.fx.dmgTargetOrLeader) === '[2,3]');
+}
+
 
 console.log(`\n結果: ${passes}件合格 / ${failures}件失敗`);
 process.exit(failures ? 1 : 0);
