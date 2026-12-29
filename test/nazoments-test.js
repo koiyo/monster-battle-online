@@ -437,10 +437,15 @@ function putFollower(g, pi, defId, opts = {}) {
   const rBad = game.playCard(g, 0, 0, null);
   check('嫉妬：対象なしでは使えない', !!rBad.error);
   const own = putFollower(g, 0, 'nz_white_pawn');
-  putFollower(g, 1, 'nz_white_pawn'); putFollower(g, 1, 'nz_red_ashigaru');
+  const sf1 = putFollower(g, 1, 'nz_white_pawn');
+  const sf2 = putFollower(g, 1, 'nz_red_ashigaru');
+  const sf3 = putFollower(g, 1, 'nz_white_queen');
   game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
-  check('嫉妬：自分1体破壊して相手2体破壊',
-    !me.field.includes(own) && foe.field.length === 0);
+  check('嫉妬：自分1体破壊後、相手2体の破壊対象を選べる',
+    !me.field.includes(own) && !!g.pendingChoice && g.pendingChoice.kind === 'targetFx');
+  game.resolveChoice(g, 0, 0, [sf1.uid, sf3.uid]);
+  check('嫉妬：選んだ相手2体を破壊（選ばなかった1体は残る）',
+    !foe.field.includes(sf1) && !foe.field.includes(sf3) && foe.field.includes(sf2));
 }
 {
   // ファンファーレ対象選択（海道一の弓取・ワライグマ）
@@ -679,6 +684,160 @@ function putFollower(g, pi, defId, opts = {}) {
   const rb = game.resolveChoice(g, 1, 0, [blk.uid]);
   check('思想犯：防御側がブロックできて戦闘が解決する',
     !rb.error && !g.pendingChoice && foe.hp === 20 && atk.hp <= 0);
+}
+
+
+{
+  // 破壊系カード全件点検：対象選択が出るか、選んだモンスターが実際に破壊されるか
+  // 撲する鎧（登場時・相手1体破壊）／悪魔の右手（スペル・相手1体破壊）
+  for (const [id, label] of [['nz_green_nagusuru', '撲する鎧'], ['nz_black_akuma_migite', '悪魔の右手']]) {
+    const g = setupGame(); const me = g.players[0], foe = g.players[1];
+    me.energy = 20; me.maxEnergy = 20;
+    const tf1 = putFollower(g, 1, 'nz_white_pawn');
+    const tf2 = putFollower(g, 1, 'nz_white_queen');
+    me.hand = [{ uid: uidSeq++, defId: id }];
+    check(`${label}：対象選択（相手）で届く`, game.viewFor(g, 0).me.hand[0].needsTarget === 'foe');
+    const rBad = game.playCard(g, 0, 0, { side: 'own', uid: tf1.uid });
+    check(`${label}：自分のモンスターは対象にできない`, !!rBad.error);
+    const r = game.playCard(g, 0, 0, { side: 'foe', uid: tf2.uid });
+    check(`${label}：選んだ相手モンスター1体を破壊（他は残る）`,
+      !r.error && !foe.field.includes(tf2) && foe.field.includes(tf1), r.error || '');
+  }
+  // 対象不在：撲する鎧は対象なしでも出せる（破壊だけ不発）。悪魔の右手は使えない
+  {
+    const g = setupGame(); const me = g.players[0];
+    me.energy = 20; me.maxEnergy = 20;
+    me.hand = [{ uid: uidSeq++, defId: 'nz_green_nagusuru' }, { uid: uidSeq++, defId: 'nz_black_akuma_migite' }];
+    const r1 = game.playCard(g, 0, 0, null);
+    check('撲する鎧：相手不在でも出せる（マナだけ減る）',
+      !r1.error && me.field.length === 1 && me.maxEnergy === 19);
+    const r2 = game.playCard(g, 0, 0, null);
+    check('悪魔の右手：相手不在では使えない', !!r2.error);
+  }
+  // 古代の代償：対象1体＋選択1体の計2体まで破壊
+  {
+    const g = setupGame(); const me = g.players[0], foe = g.players[1];
+    me.energy = 20; me.maxEnergy = 20;
+    const tf1 = putFollower(g, 1, 'nz_white_pawn');
+    const tf2 = putFollower(g, 1, 'nz_white_queen');
+    const tf3 = putFollower(g, 1, 'nz_white_king');
+    me.hand = [{ uid: uidSeq++, defId: 'nz_green_kodai_daisho' }, { uid: uidSeq++, defId: 'nz_white_pawn' }];
+    game.playCard(g, 0, 0, { side: 'foe', uid: tf2.uid, discardUids: [me.hand[1].uid] });
+    check('古代の代償：1体目を破壊し2体目の対象選択待ちになる',
+      !foe.field.includes(tf2) && !!g.pendingChoice && g.pendingChoice.kind === 'targetFx');
+    game.resolveChoice(g, 0, 0, [tf3.uid]);
+    check('古代の代償：選んだ2体目も破壊（残りは無傷）',
+      !foe.field.includes(tf3) && foe.field.includes(tf1));
+  }
+  // 破王（全体）／Gold（1体戻して全体破壊）
+  {
+    const g = setupGame(); const me = g.players[0], foe = g.players[1];
+    me.energy = 20;
+    putFollower(g, 0, 'nz_white_pawn'); putFollower(g, 1, 'nz_white_queen');
+    me.hand = [{ uid: uidSeq++, defId: 'nz_green_haoh' }];
+    game.playCard(g, 0, 0, null);
+    check('破王：このモンスター以外すべて破壊', me.field.length === 1 && foe.field.length === 0);
+    const g2 = setupGame(); const me2 = g2.players[0], foe2 = g2.players[1];
+    me2.energy = 20;
+    const gf1 = putFollower(g2, 1, 'nz_white_pawn');
+    putFollower(g2, 1, 'nz_white_queen');
+    me2.hand = [{ uid: uidSeq++, defId: 'nz_black_gold' }];
+    game.playCard(g2, 0, 0, { side: 'foe', uid: gf1.uid });
+    check('Gold：選んだ1体は山札へ、残りは全体破壊',
+      foe2.field.length === 0 && foe2.deck.some(c => c.defId === 'nz_white_pawn'));
+  }
+  // 爆弾魔：破壊する味方3体を選べる（選ばなければ不発、2体だけは不可）
+  {
+    const g = setupGame(); const me = g.players[0], foe = g.players[1];
+    me.energy = 20;
+    const o1 = putFollower(g, 0, 'nz_white_pawn');
+    const o2 = putFollower(g, 0, 'nz_white_rook');
+    const o3 = putFollower(g, 0, 'nz_white_knight');
+    const o4 = putFollower(g, 0, 'nz_white_queen');
+    const tf = putFollower(g, 1, 'nz_white_king');
+    me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_bakudanma' }];
+    game.playCard(g, 0, 0, null);
+    check('爆弾魔：破壊する味方の対象選択待ちになる',
+      !!g.pendingChoice && g.pendingChoice.kind === 'targetFx' && g.pendingChoice.side === 'own');
+    const rBad = game.resolveChoice(g, 0, 0, [o1.uid, o2.uid]);
+    check('爆弾魔：2体だけでは解決できない', !!rBad.error && !!g.pendingChoice);
+    game.resolveChoice(g, 0, 0, [o1.uid, o2.uid, o3.uid]);
+    check('爆弾魔：選んだ味方3体を破壊し相手全体を破壊（選ばなかった味方は残る）',
+      !me.field.includes(o1) && me.field.includes(o4) && !foe.field.includes(tf));
+    const g2 = setupGame(); const me2 = g2.players[0], foe2 = g2.players[1];
+    me2.energy = 20;
+    putFollower(g2, 0, 'nz_white_pawn'); putFollower(g2, 0, 'nz_white_rook'); putFollower(g2, 0, 'nz_white_knight');
+    const tf2 = putFollower(g2, 1, 'nz_white_king');
+    me2.hand = [{ uid: uidSeq++, defId: 'nz_yellow_bakudanma' }];
+    game.playCard(g2, 0, 0, null);
+    game.resolveChoice(g2, 0, 0, []);
+    check('爆弾魔：選ばなければ味方も相手も破壊されない',
+      me2.field.length === 4 && foe2.field.includes(tf2));
+  }
+  // トンズラブタ：戻す味方→破壊する相手→（白/黄なら）タップする相手、全部選べる
+  {
+    const g = setupGame(); const me = g.players[0], foe = g.players[1];
+    const ownW = putFollower(g, 0, 'nz_white_pawn'); // 白
+    const ownR = putFollower(g, 0, 'nz_red_ashigaru');
+    const ton = putFollower(g, 0, 'nz_pink_tonzura');
+    const tf1 = putFollower(g, 1, 'nz_white_queen');
+    const tf2 = putFollower(g, 1, 'nz_white_king');
+    ton.hp = 0; game._internal.resolveDeaths(g);
+    check('トンズラブタ：死亡時に戻す味方の対象選択待ちになる',
+      !!g.pendingChoice && g.pendingChoice.kind === 'targetFx' && g.pendingChoice.side === 'own');
+    game.resolveChoice(g, 0, 0, [ownW.uid]);
+    check('トンズラブタ：選んだ味方を手札に戻し、破壊対象の選択待ちになる',
+      !me.field.includes(ownW) && me.field.includes(ownR) &&
+      !!g.pendingChoice && g.pendingChoice.side === 'foe');
+    game.resolveChoice(g, 0, 0, [tf1.uid]);
+    check('トンズラブタ：選んだ相手を破壊し、白を戻したのでタップ対象の選択待ちになる',
+      !foe.field.includes(tf1) && !!g.pendingChoice && g.pendingChoice.side === 'foe');
+    game.resolveChoice(g, 0, 0, [tf2.uid]);
+    check('トンズラブタ：選んだ相手をタップする', tf2.tapped === true && !g.pendingChoice);
+  }
+  // ホエルドッグ：戻す味方と相手を選べる。緑/青を戻せば破壊、それ以外はバウンス
+  {
+    const g = setupGame(); const me = g.players[0], foe = g.players[1];
+    me.energy = 20;
+    const ownG = putFollower(g, 0, 'nz_green_nagaki'); // 緑
+    const ownR = putFollower(g, 0, 'nz_red_ashigaru');
+    const tf1 = putFollower(g, 1, 'nz_white_queen');
+    const tf2 = putFollower(g, 1, 'nz_white_king');
+    me.hand = [{ uid: uidSeq++, defId: 'nz_pink_hoeldog' }];
+    game.playCard(g, 0, 0, null);
+    check('ホエルドッグ：戻す味方の対象選択待ちになる',
+      !!g.pendingChoice && g.pendingChoice.kind === 'targetFx' && g.pendingChoice.side === 'own');
+    game.resolveChoice(g, 0, 0, [ownG.uid]);
+    game.resolveChoice(g, 0, 0, [tf1.uid]);
+    check('ホエルドッグ：緑を戻したら選んだ相手を破壊（他は残る）',
+      !me.field.includes(ownG) && me.field.includes(ownR) &&
+      !foe.field.includes(tf1) && foe.field.includes(tf2));
+    const g2 = setupGame(); const me2 = g2.players[0], foe2 = g2.players[1];
+    me2.energy = 20;
+    const ownR2 = putFollower(g2, 0, 'nz_red_ashigaru'); // 赤
+    const tf3 = putFollower(g2, 1, 'nz_white_queen');
+    me2.hand = [{ uid: uidSeq++, defId: 'nz_pink_hoeldog' }];
+    game.playCard(g2, 0, 0, null);
+    game.resolveChoice(g2, 0, 0, [ownR2.uid]);
+    game.resolveChoice(g2, 0, 0, [tf3.uid]);
+    check('ホエルドッグ：赤を戻したら選んだ相手は手札に戻る（破壊されない）',
+      !foe2.field.includes(tf3) && foe2.hand.some(c => c.defId === 'nz_white_queen'));
+  }
+  // 作成カード：登場時破壊・死亡時破壊選択・スペル破壊が保持される
+  {
+    const ff = game.sanitizeCard({ type: 'follower', name: '破壊者', cost: 4, atk: 2, hp: 2,
+      fanfare: { destroyTarget: true } }, 'custom_destroyer');
+    check('作成カード：登場時の相手1体破壊が保持され対象選択になる',
+      !!ff && ff.needsTarget === 'foe' && ff.fanfare.destroyTarget === true);
+    const lw = game.sanitizeCard({ type: 'follower', name: '道連れ', cost: 3, atk: 2, hp: 2,
+      lastwords: { destroyChoiceFoe: 1 } }, 'custom_michizure');
+    check('作成カード：死亡時の相手1体破壊選択が保持される',
+      !!lw && lw.lastwords.destroyChoiceFoe === 1);
+    const sp = game.sanitizeCard({ type: 'spell', name: '破壊弾', cost: 3,
+      fx: { destroyTarget: true } }, 'custom_destroy_spell');
+    check('作成カード：スペルの相手1体破壊が保持され対象選択になる',
+      !!sp && sp.needsTarget === 'foe' && sp.fx.destroyTarget === true);
+  }
 }
 
 console.log(`\n結果: ${passes}件合格 / ${failures}件失敗`);

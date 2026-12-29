@@ -920,7 +920,9 @@ function aiStep() {
       if (pc.atkAtMost != null) pool = pool.filter(f => f.atk <= pc.atkAtMost);
       if (pc.excludeUid != null) pool = pool.filter(f => f.uid !== pc.excludeUid);
       // 相手対象は攻撃力の高い順、自分の対象は体力の高い順に選ぶ
-      pool.sort((a, b) => pc.side === 'own' ? b.hp - a.hp : b.atk - a.atk);
+      // （自分のモンスターを破壊する選択だけは弱い順）
+      pool.sort((a, b) => (pc.side === 'own' && pc.fx && pc.fx.destroy) ? a.atk - b.atk
+        : pc.side === 'own' ? b.hp - a.hp : b.atk - a.atk);
       const n = Math.min(pc.n || 1, pool.length);
       LG_resolveChoice(lg, 1, 0, pool.slice(0, n).map(f => f.uid));
     } else if (pc.kind === 'returnToDeck' || pc.kind === 'discardFromHand') {
@@ -1084,17 +1086,21 @@ let editState = null; // { cards: {id: def}, counts: {id: n} }
 const FX_KIND_FOLLOWER = [
   ['none', 'なし'], ['dmgLeader', '相手リーダーにダメージ'], ['healLeader', '自分リーダーを回復'],
   ['draw', 'カードを引く'], ['dmgAllFoe', '相手モンスター全体にダメージ'], ['summon', 'ミニスライムを出す（数値＝出る数）'],
+  ['destroyChoiceFoe', '相手モンスターを選んで破壊（数値＝体数）'],
 ];
 // ファンファーレでは「付与」も選べる（ラストワードの中では対象を選べないので付けられない）
 const FX_KIND_FANFARE = [
   ...FX_KIND_FOLLOWER,
   ['dmgTarget', '対象の相手モンスターにダメージ'],
   ['dmgTargetOrLeader', '相手リーダーか相手モンスターにダメージ（数値2つ）'],
+  ['destroyTarget', '対象の相手モンスターを破壊'],
+  ['buffTarget', '対象の自分のモンスターを強化（攻／体）'],
   ['grantLastwords', '付与：自分のモンスターにラストワードを追加'],
 ];
 const FX_KIND_SPELL = [
   ['dmgTarget', '対象の相手モンスターにダメージ'], ['dmgTargetOrLeader', '相手リーダーか相手モンスターにダメージ（数値2つ）'], ['destroyTarget', '対象の相手モンスターを破壊'],
-  ['buffTarget', '対象の自分のモンスターを強化（攻／体）'], ['dmgLeader', '相手リーダーにダメージ'],
+  ['buffTarget', '対象の自分のモンスターを強化（攻／体）'], ['destroyChoiceFoe', '相手モンスターを選んで破壊（数値＝体数）'],
+  ['dmgLeader', '相手リーダーにダメージ'],
   ['healLeader', '自分リーダーを回復'], ['draw', 'カードを引く'], ['dmgAllFoe', '相手モンスター全体にダメージ'],
   ['grantLastwords', '付与：自分のモンスターにラストワードを追加'],
 ];
@@ -1105,7 +1111,7 @@ const GRANT_INNER_KINDS = [
 ];
 // 効果は複数付けられる：UIでは「効果の行（種類＋数値）」のリストとして編集する。
 const MAX_FX_ROWS = 4; // 1つの効果スロット（ファンファーレ等）に付けられる効果の上限
-const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'dmgTargetOrLeader', 'destroyTarget', 'buffTarget', 'grantLastwords'];
+const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'dmgTargetOrLeader', 'destroyTarget', 'destroyChoiceFoe', 'buffTarget', 'grantLastwords'];
 function fxToRows(fx) {
   if (!fx) return [];
   const rows = [];
@@ -1249,7 +1255,8 @@ function editorInit() {
 }
 function setEditorStatus(t) { $('editor-status').textContent = t; }
 function optionsHtml(opts, curVal) {
-  return opts.map(([v, label]) => `<option value="${v}"${v === curVal ? ' selected' : ''}>${label}</option>`).join('');
+  const list = opts.some(([v]) => v === curVal) ? opts : [...opts, [curVal, curVal]];
+  return list.map(([v, label]) => `<option value="${v}"${v === curVal ? ' selected' : ''}>${label}</option>`).join('');
 }
 function cardTypeLabel(d) {
   return d && d.type === 'follower' ? 'モンスター' : d && d.type === 'field' ? 'フィールド' : 'スペル';

@@ -487,6 +487,23 @@ const PORT = 3469;
       D2.T.closeCardDetail();
     }
 
+    // --- 破壊効果：撲する鎧の登場時破壊が編集保存で消えない ---
+    {
+      const E2 = loadPage(PORT);
+      E2.T.openEditor();
+      E2.T.importNazoCard('nz_green_nagusuru', false);
+      E2.T.setDeckCount('nz_green_nagusuru', 1);
+      E2.T.setDeckCount('dragon', 0);
+      check('破壊効果：編集画面のファンファーレ行に「対象の相手モンスターを破壊」が選択済みで出る',
+        E2.doc.getElementById('editor-list').innerHTML.includes('value="destroyTarget" selected'));
+      check('破壊効果：撲する鎧を保存できる', E2.T.saveEditor() === true);
+      const saved = E2.T.loadSavedRaw().cards.nz_green_nagusuru;
+      check('破壊効果：保存データに登場時の相手1体破壊が残る',
+        !!saved && !!saved.fanfare && saved.fanfare.destroyTarget === true &&
+        saved.fanfare.loseMaxEnergy === 1,
+        JSON.stringify(saved && saved.fanfare));
+    }
+
     // --- 召喚数値：編集画面で「出る数」を設定して保存できる ---
     const O2 = loadPage(PORT);
     O2.T.openEditor();

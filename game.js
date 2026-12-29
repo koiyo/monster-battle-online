@@ -967,7 +967,8 @@ function enqueueTargetFx(g, pi, side, n, fx, sourceName, label, opts) {
   const choice = { pi, kind: 'targetFx', side, n, min: (opts && opts.min != null) ? opts.min : Math.min(n, 1),
     fx, sourceName: sourceName || null, label: label || null,
     atkAtMost: opts && opts.atkAtMost != null ? opts.atkAtMost : null,
-    excludeUid: opts && opts.excludeUid != null ? opts.excludeUid : null };
+    excludeUid: opts && opts.excludeUid != null ? opts.excludeUid : null,
+    chain: (opts && opts.chain) || null };
   if (!targetFxCandidates(g, choice).length) return false;
   enqueueChoice(g, choice);
   return true;
@@ -1082,17 +1083,19 @@ function resolveFx(g, pi, fx, ctx) {
     }
   }
   if (fx.bounceOwnFoeOrDestroy) {
-    const ownT = randOf(aliveField(me).filter(f => f !== ctx.sourceF));
-    let matched = false;
-    if (ownT) {
-      matched = attrMatches(me.cards[ownT.defId], fx.bounceOwnFoeOrDestroy.colors);
-      bounceFollower(g, pi, ownT);
-      parts.push(`${nameOf(me, ownT)} を手札に戻した`);
-    }
-    const foeT = randOf(aliveField(foe));
-    if (foeT) {
-      if (matched) { foeT.hp = 0; parts.push(`${nameOf(foe, foeT)} を破壊`); }
-      else { bounceFollower(g, 1 - pi, foeT); parts.push(`${nameOf(foe, foeT)} を手札に戻した`); }
+    // 自分のモンスター1体と相手モンスター1体をどちらも選ぶ。
+    // 戻した色が条件に合えば相手は手札に戻す代わりに破壊する。
+    const srcName2 = ctx.sourceF ? nameOf(me, ctx.sourceF) : null;
+    const ownCands = aliveField(me).filter(f => f !== ctx.sourceF);
+    if (ownCands.length) {
+      enqueueTargetFx(g, pi, 'own', 1, { bounceHand: true }, srcName2,
+        '手札に戻す自分のモンスター1体を選ぶ',
+        { excludeUid: ctx.sourceF ? ctx.sourceF.uid : null,
+          chain: { kind: 'hoeldogOwn', colors: fx.bounceOwnFoeOrDestroy.colors } });
+      parts.push('自分のモンスター1体を手札に戻し、相手モンスター1体を選ぶ');
+    } else if (enqueueTargetFx(g, pi, 'foe', 1, { bounceHand: true }, srcName2,
+        '手札に戻す相手モンスター1体を選ぶ')) {
+      parts.push('相手モンスター1体を手札に戻す');
     }
   }
   if (fx.gainUnblockableIfBounceColor) {
@@ -1139,21 +1142,22 @@ function resolveFx(g, pi, fx, ctx) {
     const need = fx.destroyOwnCountThenDestroyAllFoe;
     const cands = aliveField(me).filter(f => f !== ctx.sourceF);
     if (cands.length >= need) {
-      for (let n = 0; n < need; n++) {
-        const t = randOf(cands); cands.splice(cands.indexOf(t), 1);
-        t.hp = 0; parts.push(`${nameOf(me, t)} を破壊`);
-      }
-      for (const t of aliveField(foe)) t.hp = 0;
-      parts.push('相手モンスターを全て破壊');
+      // 破壊する味方は選べる（選ばなければ効果なし。1〜need-1体だけは選べない）
+      enqueueTargetFx(g, pi, 'own', need, { destroy: true, exactOrZero: need },
+        ctx.sourceF ? nameOf(me, ctx.sourceF) : null,
+        `自分のモンスター${need}体を選んで破壊したら、相手モンスターを全て破壊（選ばないこともできる）`,
+        { min: 0, excludeUid: ctx.sourceF ? ctx.sourceF.uid : null,
+          chain: { kind: 'bakudanma', need } });
+      parts.push(`自分のモンスター${need}体を破壊したら相手モンスターを全て破壊`);
     } else parts.push('自分のモンスターが足りず効果なし');
   }
   if (fx.sacrificeOwnDestroyFoe && ctx.targetF && me.field.includes(ctx.targetF)) {
     ctx.targetF.hp = 0;
     parts.push(`${nameOf(me, ctx.targetF)} を破壊`);
-    const cands = aliveField(foe);
-    for (let n = 0; n < fx.sacrificeOwnDestroyFoe && cands.length; n++) {
-      const t = randOf(cands); cands.splice(cands.indexOf(t), 1);
-      t.hp = 0; parts.push(`${nameOf(foe, t)} を破壊`);
+    if (enqueueTargetFx(g, pi, 'foe', fx.sacrificeOwnDestroyFoe, { destroy: true }, null,
+        `相手モンスター${fx.sacrificeOwnDestroyFoe}体を選んで破壊`,
+        { min: fx.sacrificeOwnDestroyFoe })) {
+      parts.push(`相手モンスター${fx.sacrificeOwnDestroyFoe}体を選んで破壊`);
     }
   }
   if (fx.copyHighestWhiteInHand) {
@@ -1247,18 +1251,20 @@ function resolveFx(g, pi, fx, ctx) {
     parts.push('白のモンスターは+3/+0・体力1・交戦時リーダーに2ダメージ');
   }
   if (fx.tonzura) {
-    const ownT = randOf(aliveField(me).filter(f => f !== ctx.sourceF));
-    let matched = false;
-    if (ownT) {
-      matched = attrMatches(me.cards[ownT.defId], ['白', '黄']);
-      bounceFollower(g, pi, ownT);
-      parts.push(`${nameOf(me, ownT)} を手札に戻した`);
-    }
-    const foeT = randOf(aliveField(foe));
-    if (foeT) { foeT.hp = 0; parts.push(`${nameOf(foe, foeT)} を破壊`); }
-    if (matched) {
-      const tapT = randOf(aliveField(foe).filter(f => f.hp > 0));
-      if (tapT) { tapT.tapped = true; tapT.attacked = true; parts.push(`${nameOf(foe, tapT)} をタップ`); }
+    // 自分のモンスター1体を手札に戻し、相手モンスター1体を破壊する（どちらも選ぶ）。
+    // 戻した色が白か黄なら、さらに相手モンスター1体をタップする（選ぶ）。
+    const srcName2 = ctx.sourceF ? nameOf(me, ctx.sourceF) : null;
+    const ownCands = aliveField(me).filter(f => f !== ctx.sourceF);
+    if (ownCands.length) {
+      enqueueTargetFx(g, pi, 'own', 1, { bounceHand: true }, srcName2,
+        '手札に戻す自分のモンスター1体を選ぶ',
+        { excludeUid: ctx.sourceF ? ctx.sourceF.uid : null,
+          chain: { kind: 'tonzuraOwn' } });
+      parts.push('自分のモンスター1体を手札に戻し、相手モンスター1体を破壊');
+    } else if (enqueueTargetFx(g, pi, 'foe', 1, { destroy: true }, srcName2,
+        '破壊する相手モンスター1体を選ぶ',
+        { chain: { kind: 'tonzuraDestroy', matched: false } })) {
+      parts.push('相手モンスター1体を破壊');
     }
   }
   if (fx.promotionBattle && ctx.targetF && foe.field.includes(ctx.targetF)) {
@@ -1973,8 +1979,16 @@ function resolveChoice(g, pi, index, uids) {
     if (list.length < min || list.length > max) {
       return { error: `対象を${min === max ? min : min + '〜' + max}体選んでください` };
     }
+    if (choice.fx && choice.fx.exactOrZero != null &&
+        list.length !== 0 && list.length !== Math.min(choice.fx.exactOrZero, cands.length)) {
+      return { error: `対象を0体か${Math.min(choice.fx.exactOrZero, cands.length)}体選んでください` };
+    }
     const targets = list.map(uid => cands.find(f => f.uid === uid));
     if (targets.some(t => !t)) return { error: '対象のモンスターを選んでください' };
+    const targetDefs = targets.map(t => {
+      const ownerPi = g.players[pi].field.includes(t) ? pi : 1 - pi;
+      return g.players[ownerPi].cards[t.defId];
+    });
     advanceChoice(g);
     for (const t of targets) {
       const ownerPi = g.players[pi].field.includes(t) ? pi : 1 - pi;
@@ -1995,6 +2009,25 @@ function resolveChoice(g, pi, index, uids) {
         addLog(g, `${sourceName ? sourceName + '： ' : ''}${tName} を山札に戻した`);
       }
       if (fx.bounceHand) { bounceFollower(g, ownerPi, t); addLog(g, `${tName} を手札に戻した`); }
+      if (fx.tap) { t.tapped = true; t.attacked = true; addLog(g, `${sourceName ? sourceName + '： ' : ''}${tName} をタップ`); }
+    }
+    // 連鎖する対象選択（トンズラブタ／ホエルドッグ／爆弾魔）
+    const chain = choice.chain;
+    if (chain && chain.kind === 'tonzuraOwn') {
+      const matched = targetDefs.length > 0 && attrMatches(targetDefs[0], ['白', '黄']);
+      enqueueTargetFx(g, pi, 'foe', 1, { destroy: true }, sourceName,
+        '破壊する相手モンスター1体を選ぶ',
+        { chain: { kind: 'tonzuraDestroy', matched } });
+    } else if (chain && chain.kind === 'tonzuraDestroy' && chain.matched) {
+      enqueueTargetFx(g, pi, 'foe', 1, { tap: true }, sourceName,
+        'タップする相手モンスター1体を選ぶ');
+    } else if (chain && chain.kind === 'hoeldogOwn') {
+      const matched = targetDefs.length > 0 && attrMatches(targetDefs[0], chain.colors || []);
+      enqueueTargetFx(g, pi, 'foe', 1, matched ? { destroy: true } : { bounceHand: true }, sourceName,
+        matched ? '破壊する相手モンスター1体を選ぶ' : '手札に戻す相手モンスター1体を選ぶ');
+    } else if (chain && chain.kind === 'bakudanma' && targets.length >= chain.need) {
+      for (const t of aliveField(foe)) t.hp = 0;
+      addLog(g, `${sourceName ? sourceName + '： ' : ''}相手モンスターを全て破壊`);
     }
     resolveDeaths(g);
     checkEnd(g);
