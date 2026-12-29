@@ -1,12 +1,12 @@
 // モンスターバトル ゲームロジック（サーバー審判方式）
-// シャドウバース風：フォロワー（モンスター）を場に出して戦わせ、相手リーダーのHPを0にする。
+// シャドウバース風：モンスターを場に出して戦わせ、相手リーダーのHPを0にする。
 // カードバトル オンライン版（cardbattle-online）の基盤を流用し、ルールを差し替えたもの。
 // - 状態はサーバーが一元管理し、クライアントには viewFor() で
 //   「そのプレイヤーが見てよい情報」だけを渡す（相手の手札は枚数のみ、場は公開情報）。
 // - カード編集対応：各プレイヤーは自分の編集カードセット＋自作デッキ（30枚）を持ち込める。
 //   持ち込みデータは resolveLoadout() で検証・サニタイズし、不正・不成立なら標準に
 //   フォールバックする（fallback: true を返し、呼び出し側が本人へ通知する）。
-//   フォロワー／スペルの定義参照は「そのカードの持ち主のセット」から引く。
+//   モンスター／スペルの定義参照は「そのカードの持ち主のセット」から引く。
 //
 // ルール要点:
 // - リーダーHP 20。手札4枚スタート、デッキ30枚。
@@ -14,10 +14,10 @@
 //   デッキの色混合による開始マナ減少は未決定のため未実装（READMEの未決定事項参照）。
 // - ターン開始時に1ドロー（先攻の1ターン目のみなし）。手札上限9枚。
 // - 先攻1ターン目は攻撃できない。ターン開始時に山札から引けなければLOで負け。
-// - フォロワーは場に最大5体。出してすぐは攻撃できない（召喚酔い）。「疾走」は即攻撃可。
-// - フォロワーはターンに1回、相手フォロワーか相手リーダーを攻撃できる。
-//   フォロワー同士は攻撃力分を同時に与え合う。体力0以下で破壊され捨て札（墓地）へ。
-// - 「守護」がいる間、相手はリーダーや他フォロワーを攻撃できない。
+// - モンスターは場に最大5体。出してすぐは攻撃できない（召喚酔い）。「疾走」は即攻撃可。
+// - モンスターはターンに1回、相手モンスターか相手リーダーを攻撃できる。
+//   モンスター同士は攻撃力分を同時に与え合う。体力0以下で破壊され捨て札（墓地）へ。
+// - 「守護」がいる間、相手はリーダーや他モンスターを攻撃できない。
 // - ファンファーレ（場に出たとき）／ラストワード（破壊されたとき）効果あり。進化はなし。
 // - 山札切れの捨て札再シャッフルはしない。効果ドローで引けない分は不発。
 // - 両者同時にHP0になった場合は手番プレイヤーの勝ち。
@@ -29,50 +29,50 @@
 //   dmgLeader n … 相手リーダーに n ダメージ
 //   healLeader n … 自分リーダーを n 回復
 //   draw n … n 枚ドロー
-//   dmgAllFoe n … 相手フォロワー全体に n ダメージ
+//   dmgAllFoe n … 相手モンスター全体に n ダメージ
 //   summon n … ミニスライムを n 体出す（数値＝出る数。場に空きがある分だけ。
 //               旧データの 'slime_token' 文字列は 1 体として読み替える＝後方互換）
-//   grantLastwords fx … 対象の自分のフォロワー1体に、ラストワード効果 fx を付与する
+//   grantLastwords fx … 対象の自分のモンスター1体に、ラストワード効果 fx を付与する
 //               （ファンファーレ／スペル専用・対象は任意：選ばなければ付与しない。
-//                付与された効果は、そのフォロワーが場を離れるまで有効で、
+//                付与された効果は、そのモンスターが場を離れるまで有効で、
 //                破壊されたときにラストワードとして発動する）
-//   dmgTarget n … 対象の相手フォロワーに n ダメージ（スペル専用・要ターゲット）
-//   destroyTarget true … 対象の相手フォロワーを破壊（スペル専用・要ターゲット）
-//   buffTarget [a,h] … 対象の自分のフォロワーを +a/+h（スペル専用・要ターゲット）
+//   dmgTarget n … 対象の相手モンスターに n ダメージ（スペル専用・要ターゲット）
+//   destroyTarget true … 対象の相手モンスターを破壊（スペル専用・要ターゲット）
+//   buffTarget [a,h] … 対象の自分のモンスターを +a/+h（スペル専用・要ターゲット）
 // 数値効果はマイナスも可（意味は符号で反転する）:
 //   dmgLeader/dmgTarget/dmgAllFoe のマイナスは回復（最大HP・最大体力を超えない）、
 //   healLeader のマイナスは自分リーダーへのダメージ、
 //   draw のマイナスは手札をランダムに捨てる、
 //   buffTarget のマイナスは弱体化（攻撃力は0未満にならない。体力を0以下にすれば破壊される）。
 const CARDS = {
-  // --- フォロワー（13種） ---
+  // --- モンスター（13種） ---
   slime:    { type: 'follower', name: 'スライム', icon: '🟢', color: '#58a05c', cost: 1, atk: 1, hp: 2, text: 'ぷにぷにした体。' },
   goblin:   { type: 'follower', name: 'ゴブリン', icon: '👺', color: '#7a9e43', cost: 1, atk: 2, hp: 1, text: '攻撃的だが打たれ弱い。' },
   wolf:     { type: 'follower', name: 'オオカミ', icon: '🐺', color: '#6b7f8e', cost: 2, atk: 3, hp: 2, text: '群れを離れた一匹狼。' },
-  knight:   { type: 'follower', name: 'ガードナイト', icon: '🛡️', color: '#4a6fa5', cost: 2, atk: 2, hp: 3, ward: true, text: '守護：相手はこのフォロワーを攻撃しなければならない。' },
+  knight:   { type: 'follower', name: 'ガードナイト', icon: '🛡️', color: '#4a6fa5', cost: 2, atk: 2, hp: 3, ward: true, text: '守護：相手はこのモンスターを攻撃しなければならない。' },
   fairy:    { type: 'follower', name: 'フェアリー', icon: '🧚', color: '#c77dbb', cost: 2, atk: 1, hp: 1, fanfare: { draw: 1 }, text: 'ファンファーレ：カードを1枚引く。' },
   skeleton: { type: 'follower', name: 'スケルトン', icon: '💀', color: '#8f8f8f', cost: 2, atk: 2, hp: 1, lastwords: { dmgLeader: 1 }, text: 'ラストワード：相手リーダーに1ダメージ。' },
   assassin: { type: 'follower', name: 'アサシン', icon: '🗡️', color: '#5b4a8a', cost: 3, atk: 3, hp: 1, rush: true, text: '疾走：出したターンから攻撃できる。' },
   mage:     { type: 'follower', name: 'メイジ', icon: '🔮', color: '#7a4a9e', cost: 3, atk: 2, hp: 2, fanfare: { dmgLeader: 2 }, text: 'ファンファーレ：相手リーダーに2ダメージ。' },
   treant:   { type: 'follower', name: 'トレント', icon: '🌳', color: '#4e7a3a', cost: 3, atk: 2, hp: 4, lastwords: { summon: 1 }, text: 'ラストワード：ミニスライム1体を出す。' },
   unicorn:  { type: 'follower', name: 'ユニコーン', icon: '🦄', color: '#d8a7c3', cost: 4, atk: 3, hp: 3, fanfare: { healLeader: 3 }, text: 'ファンファーレ：リーダーを3回復。' },
-  golem:    { type: 'follower', name: 'ゴーレム', icon: '🗿', color: '#8a6d3b', cost: 4, atk: 3, hp: 5, ward: true, text: '守護：相手はこのフォロワーを攻撃しなければならない。' },
+  golem:    { type: 'follower', name: 'ゴーレム', icon: '🗿', color: '#8a6d3b', cost: 4, atk: 3, hp: 5, ward: true, text: '守護：相手はこのモンスターを攻撃しなければならない。' },
   phoenix:  { type: 'follower', name: 'フェニックス', icon: '🔥', color: '#d84a1f', cost: 5, atk: 4, hp: 3, lastwords: { dmgLeader: 2 }, text: 'ラストワード：相手リーダーに2ダメージ。' },
-  dragon:   { type: 'follower', name: 'ドラゴン', icon: '🐉', color: '#b03a2e', cost: 6, atk: 5, hp: 5, fanfare: { dmgAllFoe: 2 }, text: 'ファンファーレ：相手フォロワー全体に2ダメージ。' },
+  dragon:   { type: 'follower', name: 'ドラゴン', icon: '🐉', color: '#b03a2e', cost: 6, atk: 5, hp: 5, fanfare: { dmgAllFoe: 2 }, text: 'ファンファーレ：相手モンスター全体に2ダメージ。' },
   // トークン（デッキには入らない。トレントのラストワードで生まれる。編集不可で常に標準定義）
   slime_token: { type: 'follower', name: 'ミニスライム', icon: '🟢', color: '#58a05c', cost: 1, atk: 1, hp: 1, text: 'トレントから生まれた小さなスライム。' },
   // --- スペル（6種） ---
-  fireball:  { type: 'spell', name: 'ファイアボール', icon: '🔥', color: '#d84a1f', cost: 2, needsTarget: 'foe', fx: { dmgTarget: 3 }, text: '相手フォロワー1体に3ダメージ。' },
+  fireball:  { type: 'spell', name: 'ファイアボール', icon: '🔥', color: '#d84a1f', cost: 2, needsTarget: 'foe', fx: { dmgTarget: 3 }, text: '相手モンスター1体に3ダメージ。' },
   smite:     { type: 'spell', name: 'スマイト', icon: '⚡', color: '#c98f06', cost: 3, fx: { dmgLeader: 4 }, text: '相手リーダーに4ダメージ。' },
   heal:      { type: 'spell', name: 'ヒール', icon: '✨', color: '#b8860b', cost: 2, fx: { healLeader: 4 }, text: 'リーダーを4回復。' },
-  powerup:   { type: 'spell', name: 'パワーアップ', icon: '💪', color: '#2478a6', cost: 1, needsTarget: 'own', fx: { buffTarget: [2, 2] }, text: '自分のフォロワー1体を+2/+2する。' },
-  execution: { type: 'spell', name: '必殺の一撃', icon: '☠️', color: '#444444', cost: 4, needsTarget: 'foe', fx: { destroyTarget: true }, text: '相手フォロワー1体を破壊する。' },
-  meteor:    { type: 'spell', name: 'メテオ', icon: '☄️', color: '#a0522d', cost: 5, fx: { dmgAllFoe: 3 }, text: '相手フォロワー全体に3ダメージ。' },
+  powerup:   { type: 'spell', name: 'パワーアップ', icon: '💪', color: '#2478a6', cost: 1, needsTarget: 'own', fx: { buffTarget: [2, 2] }, text: '自分のモンスター1体を+2/+2する。' },
+  execution: { type: 'spell', name: '必殺の一撃', icon: '☠️', color: '#444444', cost: 4, needsTarget: 'foe', fx: { destroyTarget: true }, text: '相手モンスター1体を破壊する。' },
+  meteor:    { type: 'spell', name: 'メテオ', icon: '☄️', color: '#a0522d', cost: 5, fx: { dmgAllFoe: 3 }, text: '相手モンスター全体に3ダメージ。' },
 };
 
 const TOKEN_ID = 'slime_token';
 
-// デッキ構成（30枚）: フォロワー23枚＋スペル7枚
+// デッキ構成（30枚）: モンスター23枚＋スペル7枚
 const DECK_LIST = [
   'slime', 'slime', 'slime', 'goblin', 'goblin',
   'wolf', 'wolf', 'wolf', 'knight', 'knight',
@@ -89,15 +89,15 @@ const MAX_COPIES = 3;   // 同じカードは最大3枚まで
 // （cardbattle-online の sanitizeCardSet と同じ考え方）。
 // - カードIDは [a-zA-Z0-9_-]{1,64} のみ許可。カード種数は最大64種。
 // - 名前は24文字まで（空は不可）、アイコンは1文字、色は #RRGGBB 形式のみ、説明は80文字まで。
-// - コスト0〜10、フォロワーの攻撃0〜15／体力1〜20、
+// - コスト0〜10、モンスターの攻撃0〜15／体力1〜20、
 //   効果数値はマイナスも許可し、既存の上限と対称な範囲に丸める：
 //   dmgLeader/healLeader/dmgAllFoe −10〜10、draw −3〜3、dmgTarget −15〜15、
 //   buffTarget は各 −10〜10。0 の効果キーは落とす。destroyTarget は true のみ。
 //   summon は「出るミニスライムの数」1〜5（旧形式の 'slime_token' 文字列は1に読み替える）。
-//   grantLastwords は内側の効果をフォロワー用ルールで再帰的に検証する（入れ子の付与は不可）。
+//   grantLastwords は内側の効果をモンスター用ルールで再帰的に検証する（入れ子の付与は不可）。
 //   付与はファンファーレ／スペルでのみ許可し、ラストワード内では落とす
 //   （破壊時にその場で対象を選ぶことはできないため）。
-// - スペルに相手対象の効果（dmgTarget/destroyTarget）と自分のフォロワー対象の効果
+// - スペルに相手対象の効果（dmgTarget/destroyTarget）と自分のモンスター対象の効果
 //   （buffTarget）が混在する場合は、相手対象を優先し buffTarget を落とす（対象は1つだけ）。
 // - スペルの対象要否（needsTarget）は効果からサーバー側で決め直す（送信値は信用しない）。
 // - トークン（slime_token）は編集不可で、常に標準定義をセットへ強制的に含める。
@@ -284,46 +284,46 @@ function describeFx(fx) {
   if (fx.drawFoe) out.push(`相手はカードを${fx.drawFoe}枚引く`);
   if (fx.loot) out.push(`カードを${fx.loot[0]}枚引き、手札を${fx.loot[1]}枚捨てる`);
   if (fx.discardAllHand) out.push('手札をすべて捨てる');
-  if (fx.dmgAllFoe) out.push(fx.dmgAllFoe > 0 ? `相手フォロワー全体に${fx.dmgAllFoe}ダメージ` : `相手フォロワー全体を${-fx.dmgAllFoe}回復`);
-  if (fx.healAllOwn) out.push(`自分のフォロワー全体を${fx.healAllOwn}回復`);
-  if (fx.healSelf) out.push(`このフォロワーを${fx.healSelf}回復`);
+  if (fx.dmgAllFoe) out.push(fx.dmgAllFoe > 0 ? `相手モンスター全体に${fx.dmgAllFoe}ダメージ` : `相手モンスター全体を${-fx.dmgAllFoe}回復`);
+  if (fx.healAllOwn) out.push(`自分のモンスター全体を${fx.healAllOwn}回復`);
+  if (fx.healSelf) out.push(`このモンスターを${fx.healSelf}回復`);
   if (fx.dmgChoiceFoe) out.push(`相手モンスター1体を選んで${fx.dmgChoiceFoe}ダメージ`);
   if (fx.dmgChoiceOwn) out.push(`自分のモンスター1体を選んで${fx.dmgChoiceOwn}ダメージ`);
   if (fx.destroyChoiceFoe) out.push(`相手モンスター${fx.destroyChoiceFoe}体を選んで破壊`);
   if (fx.debuffChoiceFoe) out.push(`相手モンスター1体を選んで${pair(fx.debuffChoiceFoe)}`);
   if (fx.bounceChoiceFoeToDeck) out.push(`相手モンスター${fx.bounceChoiceFoeToDeck}体を選んで山札に戻す`);
   if (fx.tapDebuffChoiceFoe) out.push(`相手モンスター${fx.tapDebuffChoiceFoe}体を選んでタップし、このターン攻撃-3`);
-  if (fx.dmgRandomFoe) out.push(`相手フォロワーにランダムに${fx.dmgRandomFoe[0]}ダメージを${fx.dmgRandomFoe[1]}回`);
+  if (fx.dmgRandomFoe) out.push(`相手モンスターにランダムに${fx.dmgRandomFoe[0]}ダメージを${fx.dmgRandomFoe[1]}回`);
   if (fx.dmgChoiceFoe) out.push(`相手モンスター1体を選んで${fx.dmgChoiceFoe}ダメージ`);
-  if (fx.dmgRandomAll) out.push(`場のフォロワーにランダムに${fx.dmgRandomAll[0]}ダメージを${fx.dmgRandomAll[1]}回`);
-  if (fx.dmgRandomOwn) out.push(`自分のフォロワーにランダムに${fx.dmgRandomOwn[0]}ダメージを${fx.dmgRandomOwn[1]}回`);
-  if (fx.destroyAllFoe) out.push('相手フォロワー全体を破壊');
-  if (fx.destroyAllOther) out.push('このフォロワー以外のフォロワーすべてを破壊');
-  if (fx.destroyRandomFoe) out.push(`相手フォロワー${fx.destroyRandomFoe}体をランダムに破壊`);
-  if (fx.destroyOwnRandom) out.push(`自分のフォロワー${fx.destroyOwnRandom}体をランダムに破壊`);
-  if (fx.destroyAttacker) out.push('攻撃してきたフォロワーを破壊');
-  if (fx.bounceAll) out.push('場のフォロワーすべてを持ち主の手札に戻す');
-  if (fx.bounceAllFoe) out.push('相手フォロワー全体を手札に戻す');
-  if (fx.bounceOwnAllOther) out.push('自分の他のフォロワーすべてを手札に戻す');
-  if (fx.bounceRandomFoe) out.push(`相手フォロワー${fx.bounceRandomFoe}体をランダムに手札に戻す`);
-  if (fx.bounceOwnRandom) out.push(`自分のフォロワー${fx.bounceOwnRandom}体をランダムに手札に戻す`);
-  if (fx.buffAllOwn) out.push(`自分のフォロワー全体を${pair(fx.buffAllOwn)}`);
-  if (fx.buffAllOwnTemp) out.push(`このターン、自分のフォロワー全体を${pair(fx.buffAllOwnTemp)}`);
-  if (fx.buffAllFoe) out.push(`相手フォロワー全体を${pair(fx.buffAllFoe)}`);
-  if (fx.buffRandomOwn) out.push(`自分のフォロワーをランダムに${pair(fx.buffRandomOwn)}を${fx.buffRandomOwn[2] || 1}回`);
-  if (fx.buffRandomFoe) out.push(`相手フォロワーをランダムに${pair(fx.buffRandomFoe)}を${fx.buffRandomFoe[2] || 1}回`);
-  if (fx.buffSelf) out.push(`このフォロワーを${pair(fx.buffSelf)}`);
-  if (fx.buffSelfTemp) out.push(`このターン、このフォロワーを${pair(fx.buffSelfTemp)}`);
-  if (fx.debuffAttacker) out.push(`攻撃してきたフォロワーを${pair(fx.debuffAttacker)}`);
+  if (fx.dmgRandomAll) out.push(`場のモンスターにランダムに${fx.dmgRandomAll[0]}ダメージを${fx.dmgRandomAll[1]}回`);
+  if (fx.dmgRandomOwn) out.push(`自分のモンスターにランダムに${fx.dmgRandomOwn[0]}ダメージを${fx.dmgRandomOwn[1]}回`);
+  if (fx.destroyAllFoe) out.push('相手モンスター全体を破壊');
+  if (fx.destroyAllOther) out.push('このモンスター以外のモンスターすべてを破壊');
+  if (fx.destroyRandomFoe) out.push(`相手モンスター${fx.destroyRandomFoe}体をランダムに破壊`);
+  if (fx.destroyOwnRandom) out.push(`自分のモンスター${fx.destroyOwnRandom}体をランダムに破壊`);
+  if (fx.destroyAttacker) out.push('攻撃してきたモンスターを破壊');
+  if (fx.bounceAll) out.push('場のモンスターすべてを持ち主の手札に戻す');
+  if (fx.bounceAllFoe) out.push('相手モンスター全体を手札に戻す');
+  if (fx.bounceOwnAllOther) out.push('自分の他のモンスターすべてを手札に戻す');
+  if (fx.bounceRandomFoe) out.push(`相手モンスター${fx.bounceRandomFoe}体をランダムに手札に戻す`);
+  if (fx.bounceOwnRandom) out.push(`自分のモンスター${fx.bounceOwnRandom}体をランダムに手札に戻す`);
+  if (fx.buffAllOwn) out.push(`自分のモンスター全体を${pair(fx.buffAllOwn)}`);
+  if (fx.buffAllOwnTemp) out.push(`このターン、自分のモンスター全体を${pair(fx.buffAllOwnTemp)}`);
+  if (fx.buffAllFoe) out.push(`相手モンスター全体を${pair(fx.buffAllFoe)}`);
+  if (fx.buffRandomOwn) out.push(`自分のモンスターをランダムに${pair(fx.buffRandomOwn)}を${fx.buffRandomOwn[2] || 1}回`);
+  if (fx.buffRandomFoe) out.push(`相手モンスターをランダムに${pair(fx.buffRandomFoe)}を${fx.buffRandomFoe[2] || 1}回`);
+  if (fx.buffSelf) out.push(`このモンスターを${pair(fx.buffSelf)}`);
+  if (fx.buffSelfTemp) out.push(`このターン、このモンスターを${pair(fx.buffSelfTemp)}`);
+  if (fx.debuffAttacker) out.push(`攻撃してきたモンスターを${pair(fx.debuffAttacker)}`);
   if (fx.debuffCombatTarget) out.push(`戦闘相手を${pair(fx.debuffCombatTarget)}`);
-  if (fx.setHpAll) out.push(`場のフォロワーすべての体力を${fx.setHpAll}にする`);
-  if (fx.setHpOwnAll) out.push(`自分のフォロワーすべての体力を${fx.setHpOwnAll}にする`);
-  if (fx.setHpRandomFoe) out.push(`相手フォロワー1体の体力をランダムに${fx.setHpRandomFoe}にする`);
-  if (fx.tapAllFoe) out.push('相手フォロワー全体をタップ（次のターン攻撃できない）');
-  if (fx.tapRandomFoe) out.push(`相手フォロワー${fx.tapRandomFoe}体をランダムにタップ`);
-  if (fx.readyAllOwn) out.push('自分のフォロワーすべてがすぐ攻撃できるようになる');
-  if (fx.rushAllOwn) out.push('自分のフォロワーすべてに疾走を付与');
-  if (fx.readySelf) out.push('このフォロワーをアンタップ');
+  if (fx.setHpAll) out.push(`場のモンスターすべての体力を${fx.setHpAll}にする`);
+  if (fx.setHpOwnAll) out.push(`自分のモンスターすべての体力を${fx.setHpOwnAll}にする`);
+  if (fx.setHpRandomFoe) out.push(`相手モンスター1体の体力をランダムに${fx.setHpRandomFoe}にする`);
+  if (fx.tapAllFoe) out.push('相手モンスター全体をタップ（次のターン攻撃できない）');
+  if (fx.tapRandomFoe) out.push(`相手モンスター${fx.tapRandomFoe}体をランダムにタップ`);
+  if (fx.readyAllOwn) out.push('自分のモンスターすべてがすぐ攻撃できるようになる');
+  if (fx.rushAllOwn) out.push('自分のモンスターすべてに疾走を付与');
+  if (fx.readySelf) out.push('このモンスターをアンタップ');
   if (fx.shieldLeader) out.push('次の相手ターン、自分のリーダーはダメージを受けない');
   if (fx.gainEnergy) out.push(`エネルギーを${fx.gainEnergy}回復`);
   if (fx.gainMaxEnergy) out.push(`エネルギーの最大値を${fx.gainMaxEnergy}増やす`);
@@ -334,15 +334,15 @@ function describeFx(fx) {
   if (fx.summonDefs) for (const e of fx.summonDefs) out.push(`「${e.def.name}」を${e.count}体出す`);
   if (fx.addToHand) for (const e of fx.addToHand) out.push(`「${e.def.name}」を${e.count}枚手札に加える`);
   if (fx.addToDeck) for (const e of fx.addToDeck) out.push(`「${e.def.name}」を${e.count}枚山札に加える`);
-  if (fx.grantLastwords) out.push(`自分のフォロワー1体に「ラストワード：${describeFx(fx.grantLastwords).join('、')}」を付与`);
-  if (fx.dmgTarget) out.push(fx.dmgTarget > 0 ? `対象の相手フォロワーに${fx.dmgTarget}ダメージ` : `対象の相手フォロワーを${-fx.dmgTarget}回復`);
-  if (fx.destroyTarget) out.push('対象の相手フォロワーを破壊');
-  if (fx.bounceTarget) out.push('対象のフォロワーを手札に戻す');
-  if (fx.tapTarget) out.push('対象の相手フォロワーをタップ');
-  if (fx.setHpTarget) out.push(`対象の相手フォロワーの体力を${fx.setHpTarget}にする`);
-  if (fx.debuffTarget) out.push(`対象の相手フォロワーを${pair(fx.debuffTarget)}`);
-  if (fx.buffTarget) out.push(`対象の自分のフォロワーを${pair(fx.buffTarget)}`);
-  if (fx.buffTargetTemp) out.push(`このターン、対象の自分のフォロワーを${pair(fx.buffTargetTemp)}`);
+  if (fx.grantLastwords) out.push(`自分のモンスター1体に「ラストワード：${describeFx(fx.grantLastwords).join('、')}」を付与`);
+  if (fx.dmgTarget) out.push(fx.dmgTarget > 0 ? `対象の相手モンスターに${fx.dmgTarget}ダメージ` : `対象の相手モンスターを${-fx.dmgTarget}回復`);
+  if (fx.destroyTarget) out.push('対象の相手モンスターを破壊');
+  if (fx.bounceTarget) out.push('対象のモンスターを手札に戻す');
+  if (fx.tapTarget) out.push('対象の相手モンスターをタップ');
+  if (fx.setHpTarget) out.push(`対象の相手モンスターの体力を${fx.setHpTarget}にする`);
+  if (fx.debuffTarget) out.push(`対象の相手モンスターを${pair(fx.debuffTarget)}`);
+  if (fx.buffTarget) out.push(`対象の自分のモンスターを${pair(fx.buffTarget)}`);
+  if (fx.buffTargetTemp) out.push(`このターン、対象の自分のモンスターを${pair(fx.buffTargetTemp)}`);
   if (fx.ifDeckEven) out.push(`山札が偶数なら：${describeFx(fx.ifDeckEven).join('、')}`);
   if (fx.ifDeckOdd) out.push(`山札が奇数なら：${describeFx(fx.ifDeckOdd).join('、')}`);
   if (fx.ifOwnCountAtLeast) out.push(`自分のモンスターが${fx.ifOwnCountAtLeast.n}体以上なら：${describeFx(fx.ifOwnCountAtLeast.fx).join('、')}`);
@@ -392,14 +392,14 @@ function describeCard(def) {
   const out = [];
   if (def.attr) out.push(`${def.attr}属性`);
   if (def.type === 'follower') {
-    if (def.ward) out.push('守護：アンタップの間、相手のリーダーへの攻撃はこのフォロワーでブロックしなければならない');
+    if (def.ward) out.push('守護：アンタップの間、相手のリーダーへの攻撃はこのモンスターでブロックしなければならない');
     if (def.attackUntapped) out.push('アンタップしているモンスターも攻撃できる');
     if (def.cantBlock) out.push('ブロックできない');
     if (def.rush) out.push('疾走：出したターンから攻撃できる');
-    if (def.rushVsFollower) out.push('出したターンからフォロワーに攻撃できる');
+    if (def.rushVsFollower) out.push('出したターンからモンスターに攻撃できる');
     if (def.unblockable) out.push('ブロックされない');
     if (def.cantAttackLeader) out.push('リーダーを攻撃できない');
-    if (def.cantAttackFollower) out.push('フォロワーを攻撃できない');
+    if (def.cantAttackFollower) out.push('モンスターを攻撃できない');
     if (def.combatImmune) out.push('戦闘では破壊されない');
     if (def.doubleAttack) out.push('1ターンに2回攻撃できる');
     if (def.returnEndTurn) out.push('ターン終了時に手札に戻る');
@@ -407,7 +407,7 @@ function describeCard(def) {
     for (const t of describeFx(def.fanfare)) out.push(`ファンファーレ：${t}`);
     for (const t of describeFx(def.lastwords)) out.push(`ラストワード：${t}`);
     for (const t of describeFx(def.onAttack)) out.push(`攻撃時：${t}`);
-    for (const t of describeFx(def.onAllyAttack)) out.push(`自分のフォロワーの攻撃時：${t}`);
+    for (const t of describeFx(def.onAllyAttack)) out.push(`自分のモンスターの攻撃時：${t}`);
     for (const t of describeFx(def.onBlock)) out.push(`防御時：${t}`);
     for (const t of describeFx(def.onCombatWin)) out.push(`戦闘勝利時：${t}`);
     for (const t of describeFx(def.onTurnStart)) out.push(`自分のターン開始時：${t}`);
@@ -449,14 +449,16 @@ function sanitizeCard(raw, id, depth) {
   const type = (raw.type === 'follower' || raw.type === 'spell' || raw.type === 'field') ? raw.type
     : (std ? std.type : null);
   if (!type) return null;
-  const name = typeof raw.name === 'string' ? raw.name.slice(0, 24).trim() : '';
+  // 表記統一: 旧表記「フォロワー」は保存済み・共有カードでも「モンスター」に置換する
+  const normTerm = s => s.split('フォロワー').join('モンスター');
+  const name = typeof raw.name === 'string' ? normTerm(raw.name.slice(0, 24).trim()) : '';
   if (!name) return null;
   let icon = '';
   if (typeof raw.icon === 'string' && raw.icon.trim()) icon = firstGrapheme(raw.icon.trim());
   if (!icon) icon = std ? std.icon : firstGrapheme(name);
   const color = (typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color))
     ? raw.color : (std ? std.color : '#777777');
-  const text = typeof raw.text === 'string' ? raw.text.slice(0, 160) : '';
+  const text = typeof raw.text === 'string' ? normTerm(raw.text.slice(0, 160)) : '';
   const cost = clampInt(raw.cost, 0, 20, std ? std.cost : 2);
   const attr = (ATTRS.includes(raw.attr) || raw.attr === '全') ? raw.attr : null;
   if (type === 'follower') {
@@ -656,7 +658,7 @@ function makePlayer(name, loadout) {
     deckColors: deckColorCount(lo.cards, lo.deckList),
     startMaxEnergy: startEnergyFor(lo.cards, lo.deckList),
     deck: shuffle(lo.deckList.map(makeCard)), hand: [], discard: [],
-    field: [], // フォロワー実体 { uid, defId, atk, hp, maxHp, sick, attacked }
+    field: [], // モンスター実体 { uid, defId, atk, hp, maxHp, sick, attacked }
     fieldCard: null, // フィールドカード { uid, defId }（自分の場に1枚まで）
     delayed: [], // 次の自分のターン開始時に解決する効果
     playLimit: null, playsThisTurn: 0, // プレイ枚数制限（チェック等）
@@ -730,7 +732,7 @@ function drawCards(g, p, n, silent) {
   return drawn;
 }
 
-// ターン開始: エネルギー最大値+1＆全回復、自軍フォロワーの召喚酔い・攻撃済みを解除、
+// ターン開始: エネルギー最大値+1＆全回復、自軍モンスターの召喚酔い・攻撃済みを解除、
 // 1ドロー（試合の先手の初ターンのみドローなし）。
 function startTurn(g, isFirst) {
   if (g.phase !== 'playing') return;
@@ -864,7 +866,7 @@ function revertTempBuffs(p) {
     }
   }
 }
-// フォロワーを手札に戻す（手札上限を超える場合は捨て札へ）
+// モンスターを手札に戻す（手札上限を超える場合は捨て札へ）
 function bounceFollower(g, ownerPi, f) {
   const p = g.players[ownerPi];
   const i = p.field.indexOf(f);
@@ -972,9 +974,9 @@ function enqueueTargetFx(g, pi, side, n, fx, sourceName, label, opts) {
 }
 
 // 非ターゲット効果（ファンファーレ／ラストワード／対象不要スペル／各種トリガー）の解決。
-// ctx: { sourceF: 効果の発生源フォロワー, attackerF: 攻撃してきたフォロワー,
-//        combatTargetF: 戦闘相手フォロワー }
-// ダメージでフォロワーが倒れても、ここでは倒壊処理をせず呼び出し側の resolveDeaths に任せる。
+// ctx: { sourceF: 効果の発生源モンスター, attackerF: 攻撃してきたモンスター,
+//        combatTargetF: 戦闘相手モンスター }
+// ダメージでモンスターが倒れても、ここでは倒壊処理をせず呼び出し側の resolveDeaths に任せる。
 function resolveFx(g, pi, fx, ctx) {
   ctx = ctx || {};
   const me = g.players[pi];
@@ -1318,15 +1320,15 @@ function resolveFx(g, pi, fx, ctx) {
   if (fx.dmgAllFoe) {
     if (fx.dmgAllFoe > 0) {
       for (const f of foe.field) f.hp -= fx.dmgAllFoe;
-      if (foe.field.length) parts.push(`相手フォロワー全体に ${fx.dmgAllFoe} ダメージ`);
+      if (foe.field.length) parts.push(`相手モンスター全体に ${fx.dmgAllFoe} ダメージ`);
     } else {
       for (const f of foe.field) f.hp = Math.min(f.maxHp, f.hp - fx.dmgAllFoe);
-      if (foe.field.length) parts.push(`相手フォロワー全体を ${-fx.dmgAllFoe} 回復`);
+      if (foe.field.length) parts.push(`相手モンスター全体を ${-fx.dmgAllFoe} 回復`);
     }
   }
   if (fx.healAllOwn) {
     for (const f of me.field) f.hp = Math.min(f.maxHp, f.hp + fx.healAllOwn);
-    if (me.field.length) parts.push(`自分のフォロワー全体を ${fx.healAllOwn} 回復`);
+    if (me.field.length) parts.push(`自分のモンスター全体を ${fx.healAllOwn} 回復`);
   }
   if (fx.healSelf && ctx.sourceF) {
     ctx.sourceF.hp = Math.min(ctx.sourceF.maxHp, ctx.sourceF.hp + fx.healSelf);
@@ -1342,7 +1344,7 @@ function resolveFx(g, pi, fx, ctx) {
     }
     if (hit) parts.push(`${label}にランダムに ${spec[0]} ダメージ×${hit}`);
   };
-  randDmg(() => aliveField(foe), fx.dmgRandomFoe, '相手フォロワー');
+  randDmg(() => aliveField(foe), fx.dmgRandomFoe, '相手モンスター');
   if (fx.dmgChoiceFoe) {
     // テキストが「相手のモンスター1体に○ダメージ」のトリガー効果（幼生ゴーマの死亡時など）。
     // ランダムではなく、効果の持ち主が対象を選ぶ選択待ちにする。対象不在なら不発。
@@ -1373,18 +1375,18 @@ function resolveFx(g, pi, fx, ctx) {
       `相手モンスター${fx.tapDebuffChoiceFoe}体を選んでタップし、このターン攻撃-3`)) {
     parts.push(`相手モンスター${fx.tapDebuffChoiceFoe}体を選んでタップ`);
   }
-  randDmg(() => aliveField(me), fx.dmgRandomOwn, '自分のフォロワー');
-  randDmg(() => aliveField(me).concat(aliveField(foe)), fx.dmgRandomAll, '場のフォロワー');
+  randDmg(() => aliveField(me), fx.dmgRandomOwn, '自分のモンスター');
+  randDmg(() => aliveField(me).concat(aliveField(foe)), fx.dmgRandomAll, '場のモンスター');
   if (fx.destroyAllFoe && foe.field.length) {
     for (const f of foe.field) f.hp = 0;
-    parts.push('相手フォロワー全体を破壊');
+    parts.push('相手モンスター全体を破壊');
   }
   if (fx.destroyAllOther) {
     let n = 0;
     for (const p of g.players) for (const f of p.field) {
       if (f !== ctx.sourceF && f.hp > 0) { f.hp = 0; n++; }
     }
-    if (n) parts.push(`他のフォロワー${n}体を破壊`);
+    if (n) parts.push(`他のモンスター${n}体を破壊`);
   }
   const randDestroy = (p, count, excludeSource, label) => {
     if (!count) return;
@@ -1397,8 +1399,8 @@ function resolveFx(g, pi, fx, ctx) {
     }
     if (n) parts.push(`${label}${n}体を破壊`);
   };
-  randDestroy(foe, fx.destroyRandomFoe, false, '相手フォロワー');
-  randDestroy(me, fx.destroyOwnRandom, true, '自分のフォロワー');
+  randDestroy(foe, fx.destroyRandomFoe, false, '相手モンスター');
+  randDestroy(me, fx.destroyOwnRandom, true, '自分のモンスター');
   if (fx.destroyAttacker && ctx.attackerF) {
     ctx.attackerF.hp = 0;
     parts.push(`${nameOf(foe, ctx.attackerF)} を破壊`);
@@ -1408,9 +1410,9 @@ function resolveFx(g, pi, fx, ctx) {
     for (const f of list.slice()) if (bounceFollower(g, ownerPi, f)) n++;
     if (n) parts.push(`${label}${n}体を手札に戻した`);
   };
-  if (fx.bounceAll) { bounceList(pi, me.field, '自分のフォロワー'); bounceList(1 - pi, foe.field, '相手フォロワー'); }
-  if (fx.bounceAllFoe) bounceList(1 - pi, foe.field, '相手フォロワー');
-  if (fx.bounceOwnAllOther) bounceList(pi, me.field.filter(f => f !== ctx.sourceF), '自分の他のフォロワー');
+  if (fx.bounceAll) { bounceList(pi, me.field, '自分のモンスター'); bounceList(1 - pi, foe.field, '相手モンスター'); }
+  if (fx.bounceAllFoe) bounceList(1 - pi, foe.field, '相手モンスター');
+  if (fx.bounceOwnAllOther) bounceList(pi, me.field.filter(f => f !== ctx.sourceF), '自分の他のモンスター');
   const randBounce = (ownerPi, count, excludeSource, label) => {
     if (!count) return;
     let n = 0;
@@ -1422,17 +1424,17 @@ function resolveFx(g, pi, fx, ctx) {
     }
     if (n) parts.push(`${label}${n}体を手札に戻した`);
   };
-  randBounce(1 - pi, fx.bounceRandomFoe, false, '相手フォロワー');
-  randBounce(pi, fx.bounceOwnRandom, true, '自分のフォロワー');
+  randBounce(1 - pi, fx.bounceRandomFoe, false, '相手モンスター');
+  randBounce(pi, fx.bounceOwnRandom, true, '自分のモンスター');
   const buffList = (list, spec, temp, label) => {
     if (!spec || !list.length) return;
     for (const f of list) (temp ? applyTempBuff : applyBuff)(f, spec[0], spec[1]);
     const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
     parts.push(`${label}を ${sgn(spec[0])}/${sgn(spec[1])}`);
   };
-  buffList(me.field, fx.buffAllOwn, false, '自分のフォロワー全体');
-  buffList(me.field, fx.buffAllOwnTemp, true, 'このターン自分のフォロワー全体');
-  buffList(foe.field, fx.buffAllFoe, false, '相手フォロワー全体');
+  buffList(me.field, fx.buffAllOwn, false, '自分のモンスター全体');
+  buffList(me.field, fx.buffAllOwnTemp, true, 'このターン自分のモンスター全体');
+  buffList(foe.field, fx.buffAllFoe, false, '相手モンスター全体');
   const randBuff = (p, spec, label) => {
     if (!spec) return;
     let n = 0;
@@ -1446,22 +1448,22 @@ function resolveFx(g, pi, fx, ctx) {
       parts.push(`${label}をランダムに ${sgn(spec[0])}/${sgn(spec[1])}×${n}`);
     }
   };
-  randBuff(me, fx.buffRandomOwn, '自分のフォロワー');
-  randBuff(foe, fx.buffRandomFoe, '相手フォロワー');
+  randBuff(me, fx.buffRandomOwn, '自分のモンスター');
+  randBuff(foe, fx.buffRandomFoe, '相手モンスター');
   if (fx.buffSelf && ctx.sourceF) { applyBuff(ctx.sourceF, fx.buffSelf[0], fx.buffSelf[1]); parts.push(`${nameOf(me, ctx.sourceF)} を強化`); }
   if (fx.buffSelfTemp && ctx.sourceF) { applyTempBuff(ctx.sourceF, fx.buffSelfTemp[0], fx.buffSelfTemp[1]); parts.push(`このターン ${nameOf(me, ctx.sourceF)} を強化`); }
   if (fx.debuffAttacker && ctx.attackerF) { applyBuff(ctx.attackerF, fx.debuffAttacker[0], fx.debuffAttacker[1]); parts.push(`${nameOf(foe, ctx.attackerF)} を弱体化`); }
   if (fx.debuffCombatTarget && ctx.combatTargetF) { applyBuff(ctx.combatTargetF, fx.debuffCombatTarget[0], fx.debuffCombatTarget[1]); parts.push(`${nameOf(foe, ctx.combatTargetF)} を弱体化`); }
   const setHp = (f, n) => { f.maxHp = Math.max(f.maxHp, n); f.hp = n; };
-  if (fx.setHpAll) { for (const p of g.players) for (const f of p.field) setHp(f, fx.setHpAll); parts.push(`場のフォロワーすべての体力を${fx.setHpAll}にした`); }
-  if (fx.setHpOwnAll) { for (const f of me.field) setHp(f, fx.setHpOwnAll); if (me.field.length) parts.push(`自分のフォロワーすべての体力を${fx.setHpOwnAll}にした`); }
+  if (fx.setHpAll) { for (const p of g.players) for (const f of p.field) setHp(f, fx.setHpAll); parts.push(`場のモンスターすべての体力を${fx.setHpAll}にした`); }
+  if (fx.setHpOwnAll) { for (const f of me.field) setHp(f, fx.setHpOwnAll); if (me.field.length) parts.push(`自分のモンスターすべての体力を${fx.setHpOwnAll}にした`); }
   if (fx.setHpRandomFoe) {
     const t = randOf(aliveField(foe));
     if (t) { setHp(t, fx.setHpRandomFoe); parts.push(`${nameOf(foe, t)} の体力を${fx.setHpRandomFoe}にした`); }
   }
   if (fx.tapAllFoe && foe.field.length) {
     for (const f of foe.field) { f.tapped = true; f.attacked = true; }
-    parts.push('相手フォロワー全体をタップ');
+    parts.push('相手モンスター全体をタップ');
   }
   if (fx.tapRandomFoe) {
     let n = 0;
@@ -1471,11 +1473,11 @@ function resolveFx(g, pi, fx, ctx) {
       if (!t) break;
       t.tapped = true; t.attacked = true; n++;
     }
-    if (n) parts.push(`相手フォロワー${n}体をタップ`);
+    if (n) parts.push(`相手モンスター${n}体をタップ`);
   }
   if (fx.readyAllOwn || fx.rushAllOwn) {
     for (const f of me.field) { f.sick = false; f.attacked = false; f.attacksUsed = 0; f.tapped = false; }
-    if (me.field.length) parts.push('自分のフォロワーすべてが攻撃できるようになった');
+    if (me.field.length) parts.push('自分のモンスターすべてが攻撃できるようになった');
   }
   if (fx.readySelf && ctx.sourceF) {
     ctx.sourceF.attacked = false; ctx.sourceF.sick = false; ctx.sourceF.attacksUsed = 0; ctx.sourceF.tapped = false;
@@ -1565,7 +1567,7 @@ function resolveFx(g, pi, fx, ctx) {
   return parts;
 }
 
-// 対象フォロワーにラストワード効果を付与する。付与は場を離れるまで有効で、
+// 対象モンスターにラストワード効果を付与する。付与は場を離れるまで有効で、
 // 複数の付与が重なってもよい（破壊時にすべて発動する）。
 function applyGrant(targetF, grantFx) {
   if (!targetF || !grantFx) return;
@@ -1614,7 +1616,7 @@ function isTargetOptional(def) {
   return !!fx.grantLastwords && !fx.dmgTarget && !fx.destroyTarget && !fx.buffTarget && !fx.buffTargetTemp && !fx.debuffTarget && !fx.setHpTarget && !fx.tapTarget && !fx.bounceTarget;
 }
 
-// 体力0以下のフォロワーを場から墓地へ送り、ラストワードを解決する。
+// 体力0以下のモンスターを場から墓地へ送り、ラストワードを解決する。
 // ラストワードで新たな破壊が起きてもよいよう、無くなるまで繰り返す。
 function resolveDeaths(g) {
   let guard = 0;
@@ -1665,7 +1667,7 @@ function resolveDeaths(g) {
 }
 
 // カードを出す。
-// target: ターゲットを取るスペルのみ { side: 'foe' | 'own', uid }（対象フォロワーの uid）
+// target: ターゲットを取るスペルのみ { side: 'foe' | 'own', uid }（対象モンスターの uid）
 function playCard(g, pi, handIndex, target) {
   if (g.phase !== 'playing') return { error: 'ゲームが始まっていません' };
   if (pi !== g.turn) return { error: '相手のターンです' };
@@ -1685,7 +1687,7 @@ function playCard(g, pi, handIndex, target) {
 
   if (def.type === 'follower') {
     if (me.field.length >= FIELD_LIMIT) return { error: '場が満員です（最大5体）' };
-    // ファンファーレの付与：対象は「出す前に場にいる」自軍フォロワー（自分自身は対象にできない）。
+    // ファンファーレの付与：対象は「出す前に場にいる」自軍モンスター（自分自身は対象にできない）。
     // 対象の指定は任意で、指定がなければ付与だけ発動しない。
     const grantFx = def.fanfare && def.fanfare.grantLastwords;
     let grantTargetF = null;
@@ -2104,7 +2106,7 @@ function eligibleBlockers(g, pi) {
   return aliveField(p).filter(f => !f.tapped && !p.cards[f.defId].cantBlock);
 }
 
-// フォロワーの攻撃宣言。
+// モンスターの攻撃宣言。
 // target: { type: 'leader' } または { type: 'follower', uid }
 // - リーダーへの攻撃：防御側がアンタップのモンスター1体で任意ブロックできる（選択待ち）。
 //   アンタップの守護がいる場合は守護で必ずブロック。ブロックされない攻撃は選択なしで通る。
@@ -2115,7 +2117,7 @@ function attack(g, pi, attackerUid, target) {
   const me = g.players[pi];
   const foe = g.players[1 - pi];
   const atk = me.field.find(f => f.uid === attackerUid);
-  if (!atk) return { error: 'そのフォロワーはいません' };
+  if (!atk) return { error: 'そのモンスターはいません' };
   const atkDef = me.cards[atk.defId];
   if (!target || (target.type !== 'leader' && target.type !== 'follower')) return { error: '攻撃対象を選んでください' };
   if (g.turnCount === 1 && pi === g.firstPlayer) return { error: '先攻1ターン目は攻撃できません' };
@@ -2124,17 +2126,17 @@ function attack(g, pi, attackerUid, target) {
   }
   if (g.pendingChoice) return { error: '先に選択をしてください' };
   if (atk.tapped) return { error: 'タップ中のモンスターは攻撃できません' };
-  if (atk.attacked) return { error: 'このフォロワーはすでに攻撃しました' };
+  if (atk.attacked) return { error: 'このモンスターはすでに攻撃しました' };
   if (effAtk(g, pi, atk) <= 0) return { error: '攻撃力が0のモンスターは攻撃できません' };
-  if (target.type === 'leader' && atkDef.cantAttackLeader) return { error: 'このフォロワーはリーダーを攻撃できません' };
-  if (target.type === 'follower' && atkDef.cantAttackFollower) return { error: 'このフォロワーはフォロワーを攻撃できません' };
+  if (target.type === 'leader' && atkDef.cantAttackLeader) return { error: 'このモンスターはリーダーを攻撃できません' };
+  if (target.type === 'follower' && atkDef.cantAttackFollower) return { error: 'このモンスターはモンスターを攻撃できません' };
 
   const unblockable = !!(atkDef.unblockable || atk.unblockable);
   const untappedWards = eligibleBlockers(g, 1 - pi).filter(f => foe.cards[f.defId].ward);
   let tf = null;
   if (target.type === 'follower') {
     tf = foe.field.find(f => f.uid === target.uid && f.hp > 0);
-    if (!tf) return { error: '対象のフォロワーがいません' };
+    if (!tf) return { error: '対象のモンスターがいません' };
     if (!tf.tapped && !atkDef.attackUntapped) {
       return { error: 'アンタップのモンスターは直接攻撃できません（タップ中かリーダーを攻撃してください）' };
     }
@@ -2204,7 +2206,7 @@ function endTurn(g, pi) {
   }
   resolveDeaths(g);
   if (checkEnd(g)) return { ok: true };
-  // ターン終了時に手札に戻るフォロワー
+  // ターン終了時に手札に戻るモンスター
   for (const f of me.field.slice()) {
     const def = me.cards[f.defId];
     if (def && def.returnEndTurn && f.hp > 0) {
@@ -2262,7 +2264,7 @@ function restart(g) {
   startGame(g, names[1], loadouts[1]);
 }
 
-// フォロワーの公開ビュー（場は両者とも公開情報）。cards は持ち主のセット。
+// モンスターの公開ビュー（場は両者とも公開情報）。cards は持ち主のセット。
 // 付与されたラストワードも効果説明（fxText）に含めて両者に見えるようにする。
 function followerView(g, ownerPi, f, cards) {
   const def = cards[f.defId];

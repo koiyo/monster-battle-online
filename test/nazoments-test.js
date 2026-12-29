@@ -119,12 +119,12 @@ function putFollower(g, pi, defId, opts = {}) {
     me.hand.some(c => c.defId === 'nz_white_pawn'));
 }
 {
-  // 攻撃時トリガー＋2回攻撃＋フォロワー攻撃不可（独眼竜）
+  // 攻撃時トリガー＋2回攻撃＋モンスター攻撃不可（独眼竜）
   const g = setupGame(); const me = g.players[0], foe = g.players[1];
   const f = putFollower(g, 0, 'nz_red_dokugan');
   const tf = putFollower(g, 1, 'nz_red_ashigaru'); tf.tapped = true;
   const r1 = game.attack(g, 0, f.uid, { type: 'follower', uid: tf.uid });
-  check('独眼竜：フォロワーを攻撃できない', !!r1.error);
+  check('独眼竜：モンスターを攻撃できない', !!r1.error);
   const hpBefore = foe.hp;
   game.attack(g, 0, f.uid, { type: 'leader' });
   check('独眼竜：攻撃時+2でリーダーに5ダメージ', foe.hp === hpBefore - 5, `foe.hp=${foe.hp}`);
@@ -163,10 +163,10 @@ function putFollower(g, pi, defId, opts = {}) {
   game.playCard(g, 0, 0, null);
   check('流言：対象選択待ちになる', g.pendingChoice && g.pendingChoice.kind === 'targetFx');
   game.resolveChoice(g, 0, 0, [tf.uid]);
-  check('流言：選んだ相手フォロワーがタップされる', tf.tapped === true);
+  check('流言：選んだ相手モンスターがタップされる', tf.tapped === true);
   game.playCard(g, 0, 0, null);
   game.endTurn(g, 0);
-  check('タップされたフォロワーは自分のターン開始でアンタップする', tf.tapped === false && tf.attacked === false);
+  check('タップされたモンスターは自分のターン開始でアンタップする', tf.tapped === false && tf.attacked === false);
   const atk = putFollower(g, 1, 'nz_red_ashigaru');
   const hpBefore = me.hp;
   game.attack(g, 1, atk.uid, { type: 'leader' });

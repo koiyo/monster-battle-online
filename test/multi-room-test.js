@@ -67,7 +67,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     };
     const initialTurn = rooms.map(r => latestState(r.A).state.isMyTurn); // A視点の初期手番
 
-    // ルーム0だけ進行させる（手番側が出せるフォロワーを出すかターン終了）
+    // ルーム0だけ進行させる（手番側が出せるモンスターを出すかターン終了）
     const r0 = rooms[0];
     const p0 = turnPair(r0);
     const s0 = latestState(p0.cur).state;

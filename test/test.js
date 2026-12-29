@@ -62,7 +62,7 @@ function unitTests() {
     const kinds = Object.keys(game.CARDS).filter(id => id !== 'slime_token');
     const followers = kinds.filter(id => game.CARDS[id].type === 'follower');
     const spells = kinds.filter(id => game.CARDS[id].type === 'spell');
-    check('カードプールはフォロワー13種＋スペル6種', followers.length === 13 && spells.length === 6, `F${followers.length}/S${spells.length}`);
+    check('カードプールはモンスター13種＋スペル6種', followers.length === 13 && spells.length === 6, `F${followers.length}/S${spells.length}`);
     const count = (id) => game.DECK_LIST.filter(x => x === id).length;
     check('デッキ内訳（slime3/fireball2/dragon1）', count('slime') === 3 && count('fireball') === 2 && count('dragon') === 1);
   }
@@ -87,7 +87,7 @@ function unitTests() {
     setHand(A, ['wolf']); A.energy = 5;
     game.playCard(g, 0, 0);
     const wolf = A.field[0];
-    check('フォロワーを出すと場に残る', !!wolf && A.field.length === 1);
+    check('モンスターを出すと場に残る', !!wolf && A.field.length === 1);
     const r = game.attack(g, 0, wolf.uid, { type: 'leader' });
     check('召喚酔い：出したターンは攻撃できない', !!r.error && B.hp === 20, r.error || '');
     setHand(A, ['assassin']);
@@ -99,7 +99,7 @@ function unitTests() {
     game.endTurn(g, 0); game.endTurn(g, 1); // Aの2ターン目
     const r2 = game.attack(g, 0, asn.uid, { type: 'leader' });
     check('疾走：2ターン目以降は攻撃できる（B HP20→17）', !r2.error && B.hp === 17, `B HP${B.hp}`);
-    check('攻撃したフォロワーはタップする', asn.tapped === true);
+    check('攻撃したモンスターはタップする', asn.tapped === true);
   }
   // 戦闘の相打ち（攻撃力分を同時に与え合う）
   {
@@ -113,18 +113,18 @@ function unitTests() {
     check('戦闘が成立する（リーダー攻撃をブロック）', !r.error, r.error || '');
     check('相打ち：両者とも破壊されて場から消える', A.field.length === 0 && B.field.length === 0,
       `A場${A.field.length}/B場${B.field.length}`);
-    check('破壊されたフォロワーは捨て札（墓地）へ', A.discard.some(c => c.defId === 'wolf') && B.discard.some(c => c.defId === 'knight'));
+    check('破壊されたモンスターは捨て札（墓地）へ', A.discard.some(c => c.defId === 'wolf') && B.discard.some(c => c.defId === 'knight'));
   }
-  // ダメージを受けたフォロワーは場に残り、体力が減ったまま
+  // ダメージを受けたモンスターは場に残り、体力が減ったまま
   {
     const g = freshGame();
     const [A, B] = g.players;
     const golem = place(g, 0, 'golem'); // 3/5
     const wolf = place(g, 1, 'wolf');   // 3/2
     attackBlocked(g, 0, golem.uid, wolf.uid);
-    check('戦闘後も生き残ったフォロワーは場に残る（ゴーレム体力5→2）',
+    check('戦闘後も生き残ったモンスターは場に残る（ゴーレム体力5→2）',
       A.field.length === 1 && A.field[0].hp === 2, `体力${A.field[0] && A.field[0].hp}`);
-    check('倒されたフォロワーは消える', B.field.length === 0);
+    check('倒されたモンスターは消える', B.field.length === 0);
   }
   // 攻撃は1ターンに1回まで。次のターンには再度攻撃できる
   {
@@ -133,7 +133,7 @@ function unitTests() {
     const wolf = place(g, 0, 'wolf');
     game.attack(g, 0, wolf.uid, { type: 'leader' });
     const r = game.attack(g, 0, wolf.uid, { type: 'leader' });
-    check('同じフォロワーは1ターンに2回攻撃できない', !!r.error && B.hp === 17);
+    check('同じモンスターは1ターンに2回攻撃できない', !!r.error && B.hp === 17);
     game.endTurn(g, 0); game.endTurn(g, 1);
     const r2 = game.attack(g, 0, wolf.uid, { type: 'leader' });
     check('次のターンには再び攻撃できる（B HP17→14）', !r2.error && B.hp === 14, `B HP${B.hp}`);
@@ -146,7 +146,7 @@ function unitTests() {
     const knight = place(g, 1, 'knight'); // 守護
     const wolfB = place(g, 1, 'wolf');
     const r2 = game.attack(g, 0, wolfA.uid, { type: 'follower', uid: wolfB.uid });
-    check('守護がいる間は他のフォロワーを直接攻撃できない', !!r2.error && wolfB.hp === 2, r2.error || '');
+    check('守護がいる間は他のモンスターを直接攻撃できない', !!r2.error && wolfB.hp === 2, r2.error || '');
     const r1 = game.attack(g, 0, wolfA.uid, { type: 'leader' });
     check('守護がいる間もリーダーへ攻撃宣言はできる（守護ブロック必須）',
       !r1.error && g.pendingChoice && g.pendingChoice.kind === 'block' && g.pendingChoice.mustBlock === true, r1.error || '');
@@ -213,7 +213,7 @@ function unitTests() {
     for (let i = 0; i < 5; i++) place(g, 0, 'slime');
     setHand(A, ['slime']); A.energy = 5;
     const r = game.playCard(g, 0, 0);
-    check('場が5体満員のときフォロワーは出せない', !!r.error && A.field.length === 5, r.error || '');
+    check('場が5体満員のときモンスターは出せない', !!r.error && A.field.length === 5, r.error || '');
     setHand(A, ['smite']);
     const r2 = game.playCard(g, 0, 0);
     check('場が満員でもスペルは使える', !r2.error, r2.error || '');
@@ -229,14 +229,14 @@ function unitTests() {
     const rWrong = game.playCard(g, 0, 0, { side: 'own', uid: golem.uid });
     check('対象の陣営が違うと使えない', !!rWrong.error);
     game.playCard(g, 0, 0, { side: 'foe', uid: golem.uid });
-    check('ファイアボール：相手フォロワーに3ダメージ（体力5→2）', golem.hp === 2, `体力${golem.hp}`);
+    check('ファイアボール：相手モンスターに3ダメージ（体力5→2）', golem.hp === 2, `体力${golem.hp}`);
     setHand(A, ['execution']);
     game.playCard(g, 0, 0, { side: 'foe', uid: golem.uid });
-    check('必殺の一撃：相手フォロワーを破壊する', B.field.length === 0);
+    check('必殺の一撃：相手モンスターを破壊する', B.field.length === 0);
     const wolf = place(g, 0, 'wolf');
     setHand(A, ['powerup']);
     game.playCard(g, 0, 0, { side: 'own', uid: wolf.uid });
-    check('パワーアップ：自分のフォロワーを+2/+2（3/2→5/4）', wolf.atk === 5 && wolf.hp === 4 && wolf.maxHp === 4);
+    check('パワーアップ：自分のモンスターを+2/+2（3/2→5/4）', wolf.atk === 5 && wolf.hp === 4 && wolf.maxHp === 4);
     setHand(A, ['smite']);
     game.playCard(g, 0, 0);
     check('スマイト：相手リーダーに4ダメージ（20→16）', B.hp === 16, `B HP${B.hp}`);
@@ -323,7 +323,7 @@ function unitTests() {
       A.hand.every(c => !foeJson.includes(`"uid":${c.uid}`)) && !foeJson.includes('"hand"'));
     check('相手ビューには手札枚数だけが見える', viewB.foe.handCount === A.hand.length);
     const viewA = game.viewFor(g, 0);
-    check('相手の場（フォロワー）は公開情報として見える',
+    check('相手の場（モンスター）は公開情報として見える',
       viewA.foe.field.length === 1 && viewA.foe.field[0].defId === 'golem' && viewA.foe.field[0].hp === 5);
     check('自分のビューには手札の中身が含まれる',
       viewB.me.hand.every(c => c.name && typeof c.cost === 'number' && c.type));
@@ -343,7 +343,7 @@ function unitTests() {
     setHand(A, ['dragon']); A.energy = 3;
     check('エネルギー不足では出せない', !!game.playCard(g, 0, 0).error);
     const r = game.attack(g, 0, 424242, { type: 'leader' });
-    check('存在しないフォロワーでは攻撃できない', !!r.error);
+    check('存在しないモンスターでは攻撃できない', !!r.error);
   }
   // カード編集：サニタイズ（上限の丸め・危険な値の除外）
   {
@@ -384,6 +384,21 @@ function unitTests() {
     const clean4 = game.sanitizeCardSet(raw4);
     check('サニタイズ：スペルの対象要否は効果から決め直す',
       clean4.fireball.needsTarget === undefined && clean4.powerup.needsTarget === 'foe');
+
+    // 表記統一：保存済み・共有カードの旧表記も「モンスター」に置換される
+    const raw5 = stdCards();
+    raw5.wolf.name = '新しいフォロワー';
+    raw5.wolf.text = '自分のフォロワー1体を強化する。相手フォロワー全体に1ダメージ。';
+    raw5.fireball.text = '相手フォロワー1体に3ダメージ。';
+    const clean5 = game.sanitizeCardSet(raw5);
+    check('表記統一：保存済みカードの名前・効果文の「フォロワー」は「モンスター」になる',
+      clean5.wolf.name === '新しいモンスター' &&
+      clean5.wolf.text === '自分のモンスター1体を強化する。相手モンスター全体に1ダメージ。' &&
+      clean5.fireball.text === '相手モンスター1体に3ダメージ。',
+      `${clean5.wolf.name} / ${clean5.wolf.text} / ${clean5.fireball.text}`);
+    check('表記統一：標準カード・効果説明に「フォロワー」が残っていない',
+      !JSON.stringify(game.CARDS).includes('フォロワー') &&
+      !Object.values(game.CARDS).some(d => game.describeCard(d).join('').includes('フォロワー')));
   }
   // カード編集：デッキ検証とフォールバック（resolveLoadout）
   {
@@ -437,11 +452,11 @@ function unitTests() {
     cards['custom_abc123'] = { type: 'follower', name: 'テストモンスター', icon: '🦖', color: '#123456', cost: 2, atk: 2, hp: 2, text: '自作カード。' };
     cards['custom_spell1'] = { type: 'spell', name: 'テストスペル', icon: '🪄', color: '#654321', cost: 1, fx: { dmgLeader: 3 }, text: '自作スペル。' };
     const deck = game.DECK_LIST.slice();
-    deck[0] = 'custom_abc123'; deck[1] = 'custom_abc123'; deck[2] = 'custom_abc123'; // slime×3 → 自作フォロワー×3
+    deck[0] = 'custom_abc123'; deck[1] = 'custom_abc123'; deck[2] = 'custom_abc123'; // slime×3 → 自作モンスター×3
     deck[deck.indexOf('heal')] = 'custom_spell1'; // heal×1 → 自作スペル×1
     const lo = game.resolveLoadout({ cards, deck });
     check('自作カード入りの持ち込み：採用される（フォールバックしない）', lo.fallback === false && lo.custom === true);
-    check('自作フォロワーがサニタイズを通ってセットに残る',
+    check('自作モンスターがサニタイズを通ってセットに残る',
       !!lo.cards['custom_abc123'] && lo.cards['custom_abc123'].atk === 2 && lo.cards['custom_abc123'].hp === 2 && lo.cards['custom_abc123'].cost === 2);
     check('自作スペルがサニタイズを通ってセットに残る',
       !!lo.cards['custom_spell1'] && lo.cards['custom_spell1'].fx.dmgLeader === 3);
@@ -452,13 +467,13 @@ function unitTests() {
     check('自作カードがデッキに3枚入っている', allIds.filter(id => id === 'custom_abc123').length === 3);
     setHand(A, ['custom_abc123']); A.energy = 10;
     const r1 = game.playCard(g, 0, 0);
-    check('自作フォロワーを場に出せる（2/2）', !r1.error && A.field.length === 1 && A.field[0].atk === 2 && A.field[0].hp === 2, r1.error || '');
+    check('自作モンスターを場に出せる（2/2）', !r1.error && A.field.length === 1 && A.field[0].atk === 2 && A.field[0].hp === 2, r1.error || '');
     setHand(A, ['custom_spell1']);
     const hpBefore = B.hp;
     const r2 = game.playCard(g, 0, 0);
     check('自作スペルが発動する（相手リーダーに3ダメージ）', !r2.error && B.hp === hpBefore - 3, r2.error || '');
     const viewA = game.viewFor(g, 0);
-    check('場の自作フォロワーがビューに自作カード名で見える',
+    check('場の自作モンスターがビューに自作カード名で見える',
       viewA.me.field.length === 1 && viewA.me.field[0].name === 'テストモンスター');
   }
   // カード作成：IDのサニタイズ（不正なIDの振り直し）と重複回避
@@ -534,7 +549,7 @@ function unitTests() {
       clean.treant.lastwords.summon === 1 && clean.treant.lastwords.dmgLeader === 1);
     check('複数効果：スペルにドロー＋リーダーダメージが共存し、対象不要のまま',
       clean.smite.fx.dmgLeader === 4 && clean.smite.fx.draw === 1 && clean.smite.needsTarget === undefined);
-    check('複数効果：対象効果＋非対象効果が共存し、対象は相手フォロワー',
+    check('複数効果：対象効果＋非対象効果が共存し、対象は相手モンスター',
       clean.fireball.fx.dmgTarget === 3 && clean.fireball.fx.dmgLeader === 2 && clean.fireball.needsTarget === 'foe');
     const raw2 = stdCards();
     raw2.powerup.fx = { buffTarget: [2, 2], dmgTarget: 3 };
@@ -589,9 +604,9 @@ function unitTests() {
     const customCards = JSON.parse(JSON.stringify(game.CARDS)); delete customCards.slime_token;
     customCards.mage.fanfare = { dmgLeader: -2 };       // 相手リーダーを回復
     customCards.unicorn.fanfare = { healLeader: -3 };   // 自分リーダーにダメージ
-    customCards.dragon.fanfare = { dmgAllFoe: -2 };    // 相手フォロワー全体を回復
-    customCards.fireball.fx = { dmgTarget: -3 };       // 対象の相手フォロワーを回復
-    customCards.powerup.fx = { buffTarget: [-2, -1] }; // 自分のフォロワーを弱体化
+    customCards.dragon.fanfare = { dmgAllFoe: -2 };    // 相手モンスター全体を回復
+    customCards.fireball.fx = { dmgTarget: -3 };       // 対象の相手モンスターを回復
+    customCards.powerup.fx = { buffTarget: [-2, -1] }; // 自分のモンスターを弱体化
     customCards.smite.fx = { buffTarget: [-9, 0] };    // 攻撃力を大きく下げる（対象は自軍に決め直される）
     customCards.heal.fx = { buffTarget: [0, -5] };     // 体力を大きく下げる（致死）
     customCards.fairy.fanfare = { draw: -1 };          // 手札を1枚捨てる
@@ -619,7 +634,7 @@ function unitTests() {
     const golemB = place(g, 1, 'golem');          // 体力5/5（満タン）
     A.energy = 10; setHand(A, ['dragon']);
     game.playCard(g, 0, 0);
-    check('マイナス効果：dmgAllFoe -2 は相手フォロワー全体を回復（オオカミ1→2、ゴーレムは最大体力で頭打ち）',
+    check('マイナス効果：dmgAllFoe -2 は相手モンスター全体を回復（オオカミ1→2、ゴーレムは最大体力で頭打ち）',
       wolfB.hp === 2 && golemB.hp === 5, `オオカミ${wolfB.hp}/ゴーレム${golemB.hp}`);
     wolfB.hp = 1; A.energy = 10; setHand(A, ['fireball']);
     game.playCard(g, 0, 0, { side: 'foe', uid: wolfB.uid });
@@ -633,11 +648,11 @@ function unitTests() {
     game.playCard(g, 0, 0, { side: 'own', uid: wolfA.uid });
     check('マイナス効果：攻撃力は0未満にならない（1→0）', wolfA.atk === 0, `攻撃${wolfA.atk}`);
     const rAtk = game.attack(g, 0, wolfA.uid, { type: 'leader' });
-    check('マイナス効果：攻撃力0のフォロワーは攻撃できない', !!rAtk.error);
+    check('マイナス効果：攻撃力0のモンスターは攻撃できない', !!rAtk.error);
     const wolfA2 = place(g, 0, 'wolf'); // 3/2
     A.energy = 10; setHand(A, ['heal']);
     game.playCard(g, 0, 0, { side: 'own', uid: wolfA2.uid });
-    check('マイナス効果：体力を0以下にする弱体化でフォロワーは破壊され墓地へ',
+    check('マイナス効果：体力を0以下にする弱体化でモンスターは破壊され墓地へ',
       !A.field.some(f => f.uid === wolfA2.uid) && A.discard.some(c => c.defId === 'wolf'),
       `A場${A.field.length}`);
   }
@@ -655,7 +670,7 @@ function unitTests() {
     check('fxText：守護の説明が含まれる', knight.fxText.some(t => t.includes('守護')));
     place(g, 0, 'skeleton');
     const view2 = game.viewFor(g, 0);
-    check('fxText：場のフォロワーにも効果説明（ラストワード）が含まれる',
+    check('fxText：場のモンスターにも効果説明（ラストワード）が含まれる',
       view2.me.field.length === 1 && view2.me.field[0].fxText.some(t => t.includes('ラストワード')));
     check('describeFx：複数効果はすべて説明される',
       game.describeFx({ dmgLeader: 2, draw: 1 }).length === 2);
@@ -747,7 +762,7 @@ function unitTests() {
     check('付与：相手対象の効果と混在したら付与は落ち、対象は相手（foe）のまま',
       clean.fireball.fx.grantLastwords === undefined && clean.fireball.fx.dmgTarget === 3 && clean.fireball.needsTarget === 'foe');
     check('付与：内側の数値も上限に丸められる（99→10）', clean.smite.fx.grantLastwords.dmgLeader === 10);
-    check('付与：ファンファーレの付与が保持され、フォロワーにも対象（own）が付く',
+    check('付与：ファンファーレの付与が保持され、モンスターにも対象（own）が付く',
       clean.fairy.fanfare.grantLastwords.summon === 2 && clean.fairy.needsTarget === 'own' &&
       game.isTargetOptional(clean.fairy) === true);
     check('付与：ラストワードの中の付与は落とされる（対象を選べないため）',
@@ -778,23 +793,23 @@ function unitTests() {
       !!gdrawView && gdrawView.needsTarget === 'own' && gdrawView.targetOptional === true,
       JSON.stringify(gdrawView && { needsTarget: gdrawView.needsTarget, targetOptional: gdrawView.targetOptional }));
     const r1 = game.playCard(g, 0, 0, { side: 'own', uid: wolf.uid });
-    check('付与：スペルで自軍フォロワーにラストワードを付与できる',
+    check('付与：スペルで自軍モンスターにラストワードを付与できる',
       !r1.error && (wolf.granted || []).length === 1 && wolf.granted[0].draw === 1, r1.error || '');
     const viewB = game.viewFor(g, 1);
-    check('付与：相手から見た場のフォロワーにも付与が効果説明に出る',
+    check('付与：相手から見た場のモンスターにも付与が効果説明に出る',
       viewB.foe.field.length === 1 && viewB.foe.field[0].fxText.some(t => t.includes('付与')) &&
       viewB.foe.field[0].grantedCount === 1,
       JSON.stringify(viewB.foe.field[0] && viewB.foe.field[0].fxText));
     // 重ねがけ：もう1枚付与してから倒すと、両方発動する
     setHand(A, ['gdraw', 'slime']);
     game.playCard(g, 0, 0, { side: 'own', uid: wolf.uid });
-    check('付与：同じフォロワーに重ねて付与できる', (wolf.granted || []).length === 2);
+    check('付与：同じモンスターに重ねて付与できる', (wolf.granted || []).length === 2);
     const golem = place(g, 1, 'golem'); // 3/5
     setHand(A, ['slime']);
     attackBlocked(g, 0, wolf.uid, golem.uid); // 反撃3でオオカミが倒れる
     check('付与：破壊されると付与ラストワードが発動する（ドロー×2で手札1→3）',
       A.hand.length === 3, `手札${A.hand.length}`);
-    check('付与：発動後はフォロワーごと場から消える', !A.field.some(f => f.uid === wolf.uid));
+    check('付与：発動後はモンスターごと場から消える', !A.field.some(f => f.uid === wolf.uid));
 
     // 付与（召喚）：倒れたらミニスライムが2体出る
     const g2 = game.newGame('A', lo);
@@ -834,11 +849,11 @@ function unitTests() {
     const wolf4 = place(g4, 0, 'wolf');
     setHand(A4, ['granter']);
     const rG = game.playCard(g4, 0, 0, { side: 'own', uid: wolf4.uid });
-    check('付与：ファンファーレで場の自軍フォロワーに付与できる',
+    check('付与：ファンファーレで場の自軍モンスターに付与できる',
       !rG.error && (wolf4.granted || []).length === 1 && wolf4.granted[0].dmgLeader === 2, rG.error || '');
     setHand(A4, ['granter']);
     const rG2 = game.playCard(g4, 0, 0); // 対象なしでも出せる
-    check('付与：ファンファーレ付与は対象なしでもフォロワーを出せる', !rG2.error && A4.field.length === 3, rG2.error || '');
+    check('付与：ファンファーレ付与は対象なしでもモンスターを出せる', !rG2.error && A4.field.length === 3, rG2.error || '');
     setHand(A4, ['granter']);
     const rG3 = game.playCard(g4, 0, 0, { side: 'own', uid: 424242 });
     check('付与：ファンファーレで存在しない対象を指定するとエラーで出せない',
@@ -959,7 +974,7 @@ async function integrationTests() {
     const err = await idle.waitFor(m => m.type === 'error');
     check('手番でないプレイヤーのカード使用はエラーになる', !!err.message, err.message);
 
-    // 4. フォロワーが場に出て、攻撃でリーダーHPが減るまで自動進行
+    // 4. モンスターが場に出て、攻撃でリーダーHPが減るまで自動進行
     {
       let followerSeen = false;
       let leaderDamaged = false;
@@ -976,8 +991,8 @@ async function integrationTests() {
         steps++;
         await sleep(70);
       }
-      check('フォロワーが場に出た', followerSeen);
-      check('フォロワーの攻撃でリーダーHPが減った', leaderDamaged);
+      check('モンスターが場に出た', followerSeen);
+      check('モンスターの攻撃でリーダーHPが減った', leaderDamaged);
       const sA = latestState(A).state, sB = latestState(B).state;
       check('両クライアントのHP表示が一致している', sA.me.hp === sB.foe.hp && sA.foe.hp === sB.me.hp);
     }

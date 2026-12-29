@@ -305,12 +305,12 @@ const PORT = 3469;
     H.doc.getElementById('btn-add-follower').click();
     const stH1 = H.T.getEditState();
     const fIds = Object.keys(stH1.cards).filter(id => id.startsWith('custom_'));
-    check('作成：フォロワー作成ボタンで新しいカードが1種増える',
+    check('作成：モンスター作成ボタンで新しいカードが1種増える',
       Object.keys(stH1.cards).length === kinds0 + 1 && fIds.length === 1);
     const nid = fIds[0];
     check('作成：新規IDはサーバーで通る形式で、標準IDと衝突しない',
       /^custom_[a-zA-Z0-9_-]+$/.test(nid) && nid.length <= 64 && !['slime', 'wolf', 'dragon'].includes(nid), nid);
-    check('作成：初期値はコスト2・攻撃2・体力2・効果なしのフォロワー',
+    check('作成：初期値はコスト2・攻撃2・体力2・効果なしのモンスター',
       stH1.cards[nid].type === 'follower' && stH1.cards[nid].cost === 2 && stH1.cards[nid].atk === 2 && stH1.cards[nid].hp === 2
       && !stH1.cards[nid].fanfare && !stH1.cards[nid].lastwords && !stH1.cards[nid].ward && !stH1.cards[nid].rush);
     check('作成：新規カードはデッキ0枚から始まる（合計30枚は崩れない）',
@@ -450,7 +450,7 @@ const PORT = 3469;
         deckHtml.includes('詳細 ›'));
       check('デッキ詳細：デッキ欄にコスト・スタッツ・効果の大まかな内容が出る',
         deckHtml.includes('コスト6') && deckHtml.includes('攻撃5 / 体力5') &&
-        deckHtml.includes('相手フォロワー全体に2ダメージ'));
+        deckHtml.includes('相手モンスター全体に2ダメージ'));
       check('デッキ詳細：詳細を開くと名前・コスト・スタッツ・効果全文・枚数が見える',
         D2.T.showCardDetail('dragon') === true &&
         !D2.doc.getElementById('overlay-card-detail').classList.contains('hidden') &&
@@ -458,7 +458,7 @@ const PORT = 3469;
         D2.doc.getElementById('card-detail-meta').textContent.includes('コスト6') &&
         D2.doc.getElementById('card-detail-meta').textContent.includes('攻撃5 / 体力5') &&
         D2.doc.getElementById('card-detail-meta').textContent.includes('デッキに1枚') &&
-        D2.doc.getElementById('card-detail-fx').innerHTML.includes('相手フォロワー全体に2ダメージ'));
+        D2.doc.getElementById('card-detail-fx').innerHTML.includes('相手モンスター全体に2ダメージ'));
       D2.doc.getElementById('btn-card-detail-close').click();
       check('デッキ詳細：閉じるボタンで詳細モーダルが閉じる',
         D2.doc.getElementById('overlay-card-detail').classList.contains('hidden'));
@@ -547,7 +547,7 @@ const PORT = 3469;
       me.field.push(wolf);
       me.hand = [{ uid: 777002, defId: 'gspell' }];
       const rp = P2.T.localPlay(g, 0, 0, { side: 'own', uid: 777001 });
-      check('付与（ローカル）：スペルで自軍フォロワーに付与できる',
+      check('付与（ローカル）：スペルで自軍モンスターに付与できる',
         !rp.error && wolf.granted.length === 1 && wolf.granted[0].summon === 2, rp.error || '');
       const view = P2.T.localView(g, 0);
       check('付与（ローカル）：場の表示に付与ラストワードが出る',
@@ -557,7 +557,7 @@ const PORT = 3469;
       g.players[1].field.push(golem);
       const ra0 = P2.T.localAttack(g, 0, 777001, { type: 'leader' });
       const ra = P2.T.localResolveChoice(g, 1, 0, [777003]); // ゴーレムでブロック
-      check('付与（ローカル）：付与したフォロワーが倒れるとミニスライムが2体出る',
+      check('付与（ローカル）：付与したモンスターが倒れるとミニスライムが2体出る',
         !ra.error && me.field.filter(f => f.defId === 'slime_token').length === 2,
         me.field.map(f => f.defId).join(','));
     }
