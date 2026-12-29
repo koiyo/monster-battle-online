@@ -8,6 +8,13 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const game = require('./game');
+const { SharedCardPool } = require('./shared-cards');
+
+// 「みんなのカード」共有プール。JSONファイルにも保存するが、Render無料枠では
+// 再起動・再デプロイで消える可能性がある（README参照）。
+const sharedPool = new SharedCardPool({
+  file: process.env.SHARED_CARDS_FILE || path.join(__dirname, 'data', 'shared-cards.json'),
+});
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -61,6 +68,16 @@ function broadcast(room) {
   });
 }
 
+// 共有プールの更新を接続中の全クライアントへ通知する（mine フラグは各自のトークンで判定）
+// 各接続は share_list 要求時に所有トークンを覚え、以降の通知で使う。
+function broadcastShared() {
+  for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      send(client, { type: 'share_list', cards: sharedPool.list(client._ownerToken) });
+    }
+  }
+}
+
 function attach(ws, room, seatIndex, code) {
   room.lastActivity = Date.now();
   room.seats[seatIndex].ws = ws;
@@ -79,6 +96,32 @@ wss.on('connection', (ws) => {
     if (raw.length > 256 * 1024) return; // 異常に大きいメッセージは無視（カード編集データの持ち込みを許すため上限は256KB）
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+
+    // 「みんなのカード」共有プール（ルーム入室は不要）
+    if (msg.type === 'share_list') {
+      ws._ownerToken = msg.ownerToken;
+      send(ws, { type: 'share_list', cards: sharedPool.list(msg.ownerToken) });
+      return;
+    }
+    if (msg.type === 'share_publish') {
+      ws._ownerToken = msg.ownerToken;
+      const r = sharedPool.publish({
+        author: msg.author, ownerToken: msg.ownerToken,
+        sourceId: msg.sourceId, card: msg.card,
+      });
+      if (r.error) { send(ws, { type: 'share_error', message: r.error }); return; }
+      send(ws, { type: 'share_published', shareId: r.shareId, updated: r.updated });
+      broadcastShared();
+      return;
+    }
+    if (msg.type === 'share_delete') {
+      ws._ownerToken = msg.ownerToken;
+      const r = sharedPool.remove({ shareId: msg.shareId, ownerToken: msg.ownerToken });
+      if (r.error) { send(ws, { type: 'share_error', message: r.error }); return; }
+      send(ws, { type: 'share_deleted', shareId: msg.shareId });
+      broadcastShared();
+      return;
+    }
 
     if (msg.type === 'create') {
       if (rooms.size >= MAX_ROOMS) return send(ws, { type: 'error', message: 'ルーム数が上限に達しています。しばらくしてからお試しください' });

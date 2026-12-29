@@ -116,6 +116,15 @@
   #editor-io{width:100%; margin-top:10px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:.75rem;}
   .deck-msg-bad{color:var(--bad); font-weight:700;}
   .deck-msg-ok{color:var(--good); font-weight:700;}
+  /* ===== みんなのカード（共有プール） ===== */
+  .shared-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px;}
+  .shared-card{background:var(--panel); border:1px solid var(--line); border-top:4px solid var(--line); border-radius:12px; padding:10px;}
+  .shared-card .sc-head{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+  .shared-card .sc-ic{font-size:1.4rem;}
+  .shared-card .sc-nm{font-weight:800;}
+  .shared-card .sc-meta{font-size:.78rem; color:var(--muted); margin-top:4px; line-height:1.5;}
+  .shared-card .sc-fx{font-size:.8rem; margin-top:4px; line-height:1.5;}
+  .shared-card .sc-actions{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;}
 
   /* ===== オーバーレイ ===== */
   .overlay{position:fixed; inset:0; background:rgba(8,9,16,.78); display:flex; align-items:center; justify-content:center; padding:18px; z-index:50;}
@@ -189,7 +198,18 @@
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
       <button type="button" class="btn primary" id="btn-add-follower">＋ フォロワーを作成</button>
       <button type="button" class="btn primary" id="btn-add-spell">＋ スペルを作成</button>
+      <button type="button" class="btn" id="btn-shared-open">🌐 みんなのカード</button>
       <span class="note" id="editor-kinds"></span>
+    </div>
+    <div class="online-box hidden" id="shared-box" style="border-color:var(--accent);">
+      <h3 style="margin:0 0 8px;">🌐 みんなのカード</h3>
+      <p class="note" style="margin-top:0;">他の人が作って公開したカードです。「デッキに入れる」で自分のカード一覧に取り込んでデッキに1枚追加できます（30枚・同名3枚の制限あり）。自分のカードは下の一覧の「公開する」ボタンで公開できます。公開カードはサーバー再起動で消えることがあります。</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+        <label style="font-size:.85rem;">作成者名 <input id="shared-author" type="text" maxlength="12" placeholder="例：プレイヤー1" style="padding:7px 8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text);"></label>
+        <button type="button" class="btn small" id="btn-shared-refresh">🔄 更新</button>
+        <span class="note" id="shared-status"></span>
+      </div>
+      <div id="shared-list"></div>
     </div>
     <div class="online-box" id="editor-deck-box" style="border-color:var(--accent);">
       <h3 style="margin:0 0 8px;">📥 デッキに入っているカード（<span id="deck-sec-total">0</span> / 30枚）</h3>
@@ -1441,8 +1461,9 @@ function renderEditor() {
     } else {
       extra = fxRowsHtml(id, 'fx', '効果 ― 複数付けられます。数値はマイナスも可（ダメージ↔回復など意味が反転）。2つ目の数値は「強化・弱体化」の体力分です', FX_KIND_SPELL);
     }
-    const actions = `<div style="display:flex; gap:8px; margin-top:10px;">
+    const actions = `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
       <button type="button" class="btn small" data-dup="${esc(id)}">複製</button>
+      <button type="button" class="btn small" data-publish="${esc(id)}">🌐 公開する</button>
       <button type="button" class="btn small" data-del="${esc(id)}" style="color:var(--bad); border-color:var(--bad);">削除</button>
     </div>`;
     return `<div class="ed-card" data-edid="${esc(id)}">${head}${base}${extra}</div>${actions}</div>`;
@@ -1654,6 +1675,141 @@ function importEditorData(text) {
   return true;
 }
 
+// ===== みんなのカード（共有プール） =====
+// 対戦用WebSocketとは別接続で、サーバーの共有プールとやり取りする。
+// 所有トークンはこのブラウザだけが持ち、自分の公開カードの判定・削除に使う。
+let shareWs = null;
+let sharedCards = [];
+function ownerToken() {
+  try {
+    let t = localStorage.getItem('mb_owner_token');
+    if (!t) {
+      t = 'own_' + Date.now().toString(36) + '_' +
+        Array.from({ length: 4 }, () => Math.floor(Math.random() * 0xffffffff).toString(36)).join('_');
+      localStorage.setItem('mb_owner_token', t);
+    }
+    return t;
+  } catch (e) { return 'own_fallback_token_123456'; }
+}
+function sharedAuthorName() {
+  const el = $('shared-author');
+  const name = (el && el.value.trim()) || ($('oname') && $('oname').value.trim()) || '';
+  if (name) { try { localStorage.setItem('mb_player_name', name); } catch (e) {} }
+  return name || '名無しプレイヤー';
+}
+function setSharedStatus(t) { const el = $('shared-status'); if (el) el.textContent = t; }
+function shareSend(o) {
+  const sendNow = () => { if (shareWs && shareWs.readyState === 1) shareWs.send(JSON.stringify(o)); };
+  if (shareWs && shareWs.readyState === 1) { sendNow(); return; }
+  if (shareWs && shareWs.readyState === 0) { shareWs.addEventListener('open', sendNow, { once: true }); return; }
+  shareWs = new WebSocket(wsUrl());
+  shareWs.onopen = sendNow;
+  shareWs.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === 'share_list') { sharedCards = m.cards || []; renderSharedList(); }
+    else if (m.type === 'share_published') {
+      toast(m.updated ? '公開カードを更新しました' : 'カードを公開しました！');
+      setEditorStatus(m.updated ? '公開カードを更新しました。' : 'カードを公開しました。「みんなのカード」で確認できます。');
+    } else if (m.type === 'share_deleted') {
+      toast('公開カードを削除しました');
+    } else if (m.type === 'share_error') {
+      toast(m.message); setSharedStatus(m.message); setEditorStatus(m.message);
+    }
+  };
+  shareWs.onerror = () => setSharedStatus('サーバーに接続できませんでした');
+  shareWs.onclose = () => { shareWs = null; };
+}
+function openSharedBox() {
+  $('shared-box').classList.remove('hidden');
+  try {
+    const saved = localStorage.getItem('mb_player_name');
+    if (saved && !$('shared-author').value) $('shared-author').value = saved;
+  } catch (e) {}
+  setSharedStatus('読み込み中…');
+  shareSend({ type: 'share_list', ownerToken: ownerToken() });
+}
+function renderSharedList() {
+  const box = $('shared-list');
+  if (!box) return;
+  setSharedStatus(`公開カード ${sharedCards.length}枚`);
+  if (!sharedCards.length) {
+    box.innerHTML = '<p class="note" style="margin:0;">まだ公開カードはありません。下の一覧で自分のカードの「公開する」を押してみてください。</p>';
+    return;
+  }
+  box.innerHTML = '<div class="shared-grid">' + sharedCards.map(sc => {
+    const d = sc.card;
+    const fx = describeCardL(d);
+    const stats = d.type === 'follower' ? `コスト${d.cost}　攻撃${d.atk} / 体力${d.hp}` : `コスト${d.cost}`;
+    return `<div class="shared-card" style="border-top-color:${esc(d.color)};">
+      <div class="sc-head"><span class="sc-ic">${esc(d.icon)}</span><span class="sc-nm">${esc(d.name)}</span>
+      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : 'スペル'}</span>${sc.mine ? '<span class="f-tag">自分のカード</span>' : ''}</div>
+      <div class="sc-meta">${esc(stats)}<br>作成者：${esc(sc.author)}</div>
+      ${fx.length ? `<div class="sc-fx">${fx.map(esc).join('<br>')}</div>` : ''}
+      ${d.text ? `<div class="sc-meta">${esc(d.text)}</div>` : ''}
+      <div class="sc-actions">
+        <button type="button" class="btn small primary" data-shared-deck="${esc(sc.shareId)}">デッキに入れる</button>
+        <button type="button" class="btn small" data-shared-import="${esc(sc.shareId)}">取り込む</button>
+        ${sc.mine ? `<button type="button" class="btn small" data-shared-delete="${esc(sc.shareId)}" style="color:var(--bad); border-color:var(--bad);">公開を削除</button>` : ''}
+      </div>
+    </div>`;
+  }).join('') + '</div>';
+}
+function publishCard(id) {
+  if (!editState || !editState.cards[id]) return;
+  syncEditorInputs();
+  const def = editState.cards[id];
+  if (!def || !def.name || !def.name.trim()) { setEditorStatus('名前のないカードは公開できません'); return; }
+  openSharedBox();
+  shareSend({
+    type: 'share_publish', author: sharedAuthorName(),
+    ownerToken: ownerToken(), sourceId: id, card: def,
+  });
+}
+// 共有カードを自分のカード一覧へ取り込む。内容が同じカードが既にあればそれを使う。
+// addToDeck=true ならデッキにも1枚追加する（30枚・同名3枚の制限内でのみ）。
+function importSharedCard(shareId, addToDeck) {
+  const sc = sharedCards.find(c => c.shareId === shareId);
+  if (!sc || !editState) return false;
+  syncEditorInputs();
+  const cleanSet = sanitizeCardSetL({ shared_tmp: sc.card });
+  const def = cleanSet && cleanSet.shared_tmp;
+  if (!def) { setEditorStatus('このカードは取り込めませんでした'); return false; }
+  let id = Object.keys(editState.cards).find(k => sameCardL(editState.cards[k], def));
+  let isNew = false;
+  if (!id) {
+    if (Object.keys(editState.cards).length >= L_MAX_KINDS) {
+      setEditorStatus(`カードは最大${L_MAX_KINDS}種までです。不要なカードを削除してから取り込んでください。`);
+      return false;
+    }
+    id = genCustomId();
+    editState.cards[id] = JSON.parse(JSON.stringify(def));
+    if (!editState.rows) editState.rows = {};
+    editState.rows[id] = rowsFromCards({ [id]: editState.cards[id] })[id];
+    editState.counts[id] = 0;
+    isNew = true;
+  }
+  let msg = isNew
+    ? `「${def.name}」（作成者：${sc.author}）を取り込みました。`
+    : `「${def.name}」は既にカード一覧にあります。`;
+  if (addToDeck) {
+    if ((editState.counts[id] || 0) >= L_MAX_COPIES) {
+      msg += ' 同じカードはデッキに最大3枚までなので、追加はしませんでした。';
+    } else if (deckTotalCount() >= L_DECK_SIZE) {
+      msg += ' デッキが30枚いっぱいなので、追加はしませんでした。枚数を調整してから追加してください。';
+    } else {
+      editState.counts[id] = (editState.counts[id] || 0) + 1;
+      msg += ` デッキに1枚追加しました（現在${deckTotalCount()}/30枚）。`;
+    }
+  }
+  renderEditor();
+  setEditorStatus(msg + ' 忘れずに「保存する」を押してください。');
+  toast(msg);
+  return true;
+}
+function deleteSharedCard(shareId) {
+  shareSend({ type: 'share_delete', shareId, ownerToken: ownerToken() });
+}
+
 // ---- イベント配線 ----
 $('btn-mode-cpu').onclick = () => startCpu();
 $('btn-mode-online').onclick = () => { show('screen-online'); refreshReconnectBox(); refreshLobbyDeckNote(); setStatus(''); };
@@ -1716,6 +1872,14 @@ $('btn-back-mode').onclick = () => {
   if (mode === 'online') leaveOnline();
   else { lg = null; cur = null; show('screen-mode'); }
 };
+$('btn-shared-open').onclick = () => openSharedBox();
+$('btn-shared-refresh').onclick = () => { setSharedStatus('読み込み中…'); shareSend({ type: 'share_list', ownerToken: ownerToken() }); };
+$('shared-list').addEventListener('click', (e) => {
+  if (!e.target || !e.target.dataset) return;
+  if (e.target.dataset.sharedDeck) importSharedCard(e.target.dataset.sharedDeck, true);
+  else if (e.target.dataset.sharedImport) importSharedCard(e.target.dataset.sharedImport, false);
+  else if (e.target.dataset.sharedDelete) deleteSharedCard(e.target.dataset.sharedDelete);
+});
 $('btn-add-follower').onclick = () => createCard('follower');
 $('btn-add-spell').onclick = () => createCard('spell');
 $('btn-editor-save').onclick = () => saveEditor();
@@ -1738,6 +1902,7 @@ function onEditorClick(e) {
   if (e.target.dataset.addfx) { addFxRow(e.target.dataset.addfx, e.target.dataset.slot); return; }
   if (e.target.dataset.delfx) { removeFxRow(e.target.dataset.delfx, e.target.dataset.slot, parseInt(e.target.dataset.idx, 10)); return; }
   if (e.target.dataset.dup) { duplicateCard(e.target.dataset.dup); return; }
+  if (e.target.dataset.publish) { publishCard(e.target.dataset.publish); return; }
   if (e.target.dataset.del) { deleteCard(e.target.dataset.del); return; }
   const incId = e.target.dataset.inc, decId = e.target.dataset.dec;
   const id = incId || decId;
@@ -1775,6 +1940,8 @@ window.__MBTEST__ = {
   setDeckCount: (id, n) => { if (editState) { editState.counts[id] = n; updateDeckSummary(); } },
   deckProblems, saveEditor, importEditorData, resetEditor,
   createCard, duplicateCard, deleteCard, genCustomId,
+  openSharedBox, publishCard, importSharedCard, deleteSharedCard,
+  getSharedCards: () => sharedCards, ownerToken,
   addFxRow, removeFxRow, describeFxL, describeCardL, refreshDeckSection, isTargetOptionalL,
   getFxRows: (id, slot) => { syncEditorInputs(); return fxSlotRows(id, slot); },
   // CPU対戦用ローカルエンジンの直接検証フック
