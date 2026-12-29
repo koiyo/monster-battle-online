@@ -65,9 +65,9 @@ function unitTests() {
     game.endTurn(g, 1); // Aの2ターン目
     check('2ターン目で最大エネルギーが2に増える', A.maxEnergy === 2 && A.energy === 2);
     check('先手も2ターン目からはドローする（手札4→5）', A.hand.length === 5);
-    A.maxEnergy = 10;
+    A.maxEnergy = 20;
     game.endTurn(g, 0); game.endTurn(g, 1);
-    check('最大エネルギーは10で頭打ち', A.maxEnergy === 10);
+    check('最大エネルギーは20で頭打ち（謎メンツ高コスト対応）', A.maxEnergy === 20);
   }
   // 召喚酔いと疾走
   {
@@ -313,7 +313,7 @@ function unitTests() {
     const clean = game.sanitizeCardSet(raw);
     check('サニタイズ：攻撃力は上限15に丸める', clean.wolf.atk === 15, `atk=${clean.wolf.atk}`);
     check('サニタイズ：体力は下限1に丸める', clean.wolf.hp === 1, `hp=${clean.wolf.hp}`);
-    check('サニタイズ：コストは上限10に丸める', clean.wolf.cost === 10, `cost=${clean.wolf.cost}`);
+    check('サニタイズ：コストは上限20に丸める（謎メンツ対応）', clean.wolf.cost === 20, `cost=${clean.wolf.cost}`);
     check('サニタイズ：名前は24文字に切り詰める', clean.wolf.name.length === 24);
     check('サニタイズ：スペルの対象ダメージは上限15に丸める', clean.fireball.fx.dmgTarget === 15);
 
@@ -436,24 +436,24 @@ function unitTests() {
     check('サニタイズ：振り直されてもカード自体は残る（3種＋トークン）',
       ids.length === 3 && !!clean.slime_token);
   }
-  // カード作成：最大64種の切り捨て
+  // カード作成：最大256種の切り捨て（謎メンツプリセット約144種を保持できる上限）
   {
     const stdCards = () => { const c = JSON.parse(JSON.stringify(game.CARDS)); delete c.slime_token; return c; };
     const raw = stdCards(); // 標準19種
-    for (let i = 1; i <= 60; i++) {
+    for (let i = 1; i <= 260; i++) {
       raw[`custom_${String(i).padStart(3, '0')}`] = { type: 'follower', name: `量産${i}`, cost: 1, atk: 1, hp: 1 };
     }
     const clean = game.sanitizeCardSet(raw);
     const kinds = Object.keys(clean).filter(id => id !== 'slime_token');
-    check('サニタイズ：カードは最大64種で切り捨てられる', kinds.length === 64, `${kinds.length}種`);
-    check('サニタイズ：上限内（custom_045）は残り、上限超過（custom_046）は切り捨てられる',
-      !!clean['custom_045'] && !clean['custom_046']);
+    check('サニタイズ：カードは最大256種で切り捨てられる', kinds.length === 256, `${kinds.length}種`);
+    check('サニタイズ：上限内（custom_237）は残り、上限超過（custom_238）は切り捨てられる',
+      !!clean['custom_237'] && !clean['custom_238']);
     const deckKept = game.DECK_LIST.slice();
     deckKept[0] = 'custom_001'; deckKept[1] = 'custom_001'; deckKept[2] = 'custom_001';
     check('上限内の自作カードを含むデッキ：採用される',
       game.resolveLoadout({ cards: raw, deck: deckKept }).fallback === false);
     const deckDropped = game.DECK_LIST.slice();
-    deckDropped[0] = 'custom_060';
+    deckDropped[0] = 'custom_260';
     check('切り捨てられたカードを含むデッキ：フォールバック',
       game.resolveLoadout({ cards: raw, deck: deckDropped }).fallback === true);
   }

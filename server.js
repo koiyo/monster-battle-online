@@ -21,6 +21,14 @@ const PUBLIC = path.join(__dirname, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 const server = http.createServer((req, res) => {
+  // CPU対戦用ローカルエンジンはサーバーと同じ game.js を配信する（ルール共通化）
+  if (req.url.split('?')[0] === '/game.js') {
+    return fs.readFile(path.join(__dirname, 'game.js'), (err, data) => {
+      if (err) { res.writeHead(404); return res.end('not found'); }
+      res.writeHead(200, { 'Content-Type': MIME['.js'] });
+      res.end(data);
+    });
+  }
   let file = req.url === '/' ? '/index.html' : req.url.split('?')[0];
   const fp = path.join(PUBLIC, path.normalize(file));
   if (!fp.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }

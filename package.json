@@ -14,7 +14,8 @@
     "test": "node test/test.js",
     "test:multi": "node test/multi-room-test.js",
     "test:client": "node test/client-test.js",
-    "test:shared": "node test/shared-test.js"
+    "test:shared": "node test/shared-test.js",
+    "test:nazo": "node test/nazoments-test.js"
   },
   "version": "1.0.0"
 }

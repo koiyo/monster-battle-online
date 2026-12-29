@@ -44,7 +44,7 @@ const card1 = { type: 'follower', name: 'テストドラゴン', icon: '🐲', c
     card: { type: 'follower', name: '強すぎ', cost: 99, atk: 999, hp: 999, fanfare: { dmgLeader: 999 } } });
   const clampedCard = pool.list(TOK_B).find(c => c.shareId === clamped.shareId).card;
   check('極端な数値はサニタイズで上限に丸められる',
-    clampedCard.cost === 10 && clampedCard.atk === 15 && clampedCard.hp === 20 && clampedCard.fanfare.dmgLeader === 10);
+    clampedCard.cost === 20 && clampedCard.atk === 15 && clampedCard.hp === 20 && clampedCard.fanfare.dmgLeader === 10);
 
   // 上限: maxPerOwner=2, maxTotal=3（現在 A=1, B=1）
   pool.publish({ author: 'あさお', ownerToken: TOK_A, sourceId: 'custom_2', card: { ...card1, name: '2枚目' } });

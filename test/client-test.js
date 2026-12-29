@@ -129,7 +129,10 @@ class Doc {
 }
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-const scriptText = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n;\n');
+const engineText = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+const nazoText = fs.readFileSync(path.join(__dirname, '..', 'public', 'nazoments-cards.js'), 'utf8');
+const scriptText = engineText + '\n;\n' + nazoText + '\n;\n' +
+  [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n;\n');
 
 function seedStatic(doc) {
   // 静的HTMLの id 付き要素を、初期クラス・値つきで登録する
@@ -352,10 +355,10 @@ const PORT = 3469;
     check('作成：連続で作成してもIDは衝突しない（5回とも別ID）',
       madeIds.size === 5 && [...madeIds].every(id => /^[a-zA-Z0-9_-]{1,64}$/.test(id)));
     let guard = 0;
-    while (Object.keys(I2.T.getEditState().cards).length < 64 && guard++ < 100) I2.T.createCard('follower');
-    check('作成：カードは最大64種まで（上限では作成できない）',
-      Object.keys(I2.T.getEditState().cards).length === 64 && I2.T.createCard('follower') === null
-      && I2.doc.getElementById('editor-status').textContent.includes('最大64種'),
+    while (Object.keys(I2.T.getEditState().cards).length < 256 && guard++ < 300) I2.T.createCard('follower');
+    check('作成：カードは最大256種まで（上限では作成できない）',
+      Object.keys(I2.T.getEditState().cards).length === 256 && I2.T.createCard('follower') === null
+      && I2.doc.getElementById('editor-status').textContent.includes('最大256種'),
       I2.doc.getElementById('editor-status').textContent);
 
     // --- 作成したカード入りの保存デッキでオンライン持ち込み ---
@@ -518,6 +521,57 @@ const PORT = 3469;
       (M2.T.cur.firstPlayer === 0 || M2.T.cur.firstPlayer === 1) &&
       M2.doc.getElementById('first-tag').textContent.includes('先攻'),
       M2.doc.getElementById('first-tag').textContent);
+
+    // --- 謎メンツプリセット：取り込み→デッキ構築→保存→CPU戦 ---
+    {
+      const N = loadPage(PORT);
+      N.T.openEditor();
+      const added = N.T.importNazoCards(null);
+      check('謎メンツ：全カードを取り込める', added === 144 &&
+        Object.keys(N.T.getEditState().cards).length === 19 + 144,
+        `added=${added} kinds=${Object.keys(N.T.getEditState().cards).length}`);
+      N.T.setNazoFilter('赤');
+      check('謎メンツ：色で絞り込んで一覧表示できる',
+        N.doc.getElementById('nazo-list').innerHTML.includes('独眼竜') &&
+        !N.doc.getElementById('nazo-list').innerHTML.includes('白のポーン'));
+      // デッキを謎メンツ10種×3枚に組み替えて保存
+      const st = N.T.getEditState();
+      for (const id of Object.keys(st.counts)) st.counts[id] = 0;
+      const deckIds = Object.keys(N.T.nazoCards()).slice(0, 10);
+      for (const id of deckIds) st.counts[id] = 3;
+      check('謎メンツ：デッキに入れて保存できる',
+        N.T.saveEditor() === true && N.T.loadSavedRaw().deck.length === 30 &&
+        N.T.loadSavedRaw().deck.every(id => id.startsWith('nz_')));
+      check('謎メンツ：保存データがカスタムとして解決される（属性・効果保持）',
+        (() => { const lo = N.T.resolveLoadoutL(N.T.loadSavedRaw());
+          return lo.custom === true && lo.cards['nz_red_dokugan'].attr === '赤' &&
+            lo.cards['nz_red_dokugan'].doubleAttack === true; })());
+      // CPU戦で使える（ローカルエンジン＝game.js共通）
+      const g = N.T.localNewGame(N.T.loadSavedRaw());
+      check('謎メンツ：CPU戦の手札が謎メンツカードになる',
+        g.players[0].hand.every(c => c.defId.startsWith('nz_')));
+      N.doc.getElementById('btn-mode-cpu').click();
+      check('謎メンツ：CPU対戦画面が始まる', N.T.cur && N.T.cur.phase === 'playing');
+    }
+
+    // --- タブ切り替え：自分のカード／みんなのカード／謎メンツ ---
+    {
+      const TB = loadPage(PORT);
+      TB.T.openEditor();
+      const vis = (id) => !TB.doc.getElementById(id).classList.contains('hidden');
+      check('タブ：初期表示は自分のカード', TB.T.getEditorTab() === 'mine' &&
+        vis('view-mine') && !vis('shared-box') && !vis('nazo-box'));
+      TB.doc.getElementById('tab-shared').click();
+      check('タブ：みんなのカードは別ページ表示になる', TB.T.getEditorTab() === 'shared' &&
+        !vis('view-mine') && vis('shared-box') && !vis('nazo-box'));
+      TB.doc.getElementById('tab-nazo').click();
+      check('タブ：謎メンツも切り替えて表示できる', TB.T.getEditorTab() === 'nazo' &&
+        !vis('view-mine') && !vis('shared-box') && vis('nazo-box') &&
+        TB.doc.getElementById('nazo-list').innerHTML.includes('独眼竜'));
+      TB.doc.getElementById('tab-mine').click();
+      check('タブ：自分のカードに戻れる（デッキ欄は常時表示）', TB.T.getEditorTab() === 'mine' &&
+        vis('view-mine') && vis('editor-deck-box'));
+    }
   } catch (e) {
     check('クライアントテスト完了まで到達', false, e.message);
   } finally {
