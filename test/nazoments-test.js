@@ -837,6 +837,24 @@ function putFollower(g, pi, defId, opts = {}) {
       fx: { destroyTarget: true } }, 'custom_destroy_spell');
     check('作成カード：スペルの相手1体破壊が保持され対象選択になる',
       !!sp && sp.needsTarget === 'foe' && sp.fx.destroyTarget === true);
+    // 再確認：プレイ時に対象を選べない場面の destroyTarget も黙って消えず、
+    // 解決時に選べる destroyChoiceFoe に読み替えられて保持される
+    const lwT = game.sanitizeCard({ type: 'follower', name: '道連れ2', cost: 3, atk: 2, hp: 2,
+      lastwords: { destroyTarget: true } }, 'custom_michizure2');
+    check('作成カード：死亡時の destroyTarget は相手1体破壊選択に読み替えて保持される',
+      !!lwT && lwT.lastwords.destroyChoiceFoe === 1 && !lwT.lastwords.destroyTarget);
+    const atkT = game.sanitizeCard({ type: 'follower', name: '暗殺者', cost: 3, atk: 2, hp: 2,
+      onAttack: { destroyTarget: true } }, 'custom_assassin2');
+    check('作成カード：攻撃時の destroyTarget は相手1体破壊選択に読み替えて保持される',
+      !!atkT && atkT.onAttack.destroyChoiceFoe === 1);
+    const grantT = game.sanitizeCard({ type: 'spell', name: '呪いの付与', cost: 2,
+      fx: { grantLastwords: { destroyTarget: true } } }, 'custom_grant_destroy');
+    check('作成カード：付与ラストワード内の破壊が保持される',
+      !!grantT && grantT.fx.grantLastwords.destroyChoiceFoe === 1);
+    const chooseT = game.sanitizeCard({ type: 'spell', name: '選択破壊', cost: 4,
+      fx: { choose: { pick: 1, options: [{ destroyTarget: true }, { draw: 1 }] } } }, 'custom_choose_destroy');
+    check('作成カード：選択肢の中の破壊が保持される',
+      !!chooseT && chooseT.fx.choose.options[0].destroyChoiceFoe === 1);
   }
 }
 

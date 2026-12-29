@@ -181,18 +181,28 @@ function sanitizeFx(raw, kind, allowGrant, depth) {
       if (list.length) fx[k] = list;
     }
   }
+  // destroyTarget（プレイ時に対象を選ぶ破壊）はファンファーレ／スペルの最上位でしか
+  // 解決できない。条件・選択・遅延などの内側や、ラストワード等のトリガーに書かれた場合は
+  // 黙って消さず、解決時に選べる destroyChoiceFoe（相手1体を選んで破壊）に読み替える。
+  const convertDestroyTarget = (inner) => {
+    if (inner && inner.destroyTarget === true) {
+      delete inner.destroyTarget;
+      inner.destroyChoiceFoe = Math.max(inner.destroyChoiceFoe || 0, 1);
+    }
+    return inner;
+  };
   // 条件・選択・サーチなどの構造化効果（再帰は深さ制限つき）
   if (depth < 6) {
     for (const k of ['ifDeckEven', 'ifDeckOdd', 'delayedFx', 'ifFoeDidntAttack']) {
-      if (raw[k]) { const inner = sanitizeFx(raw[k], kind, allowGrant, depth + 1); if (inner) fx[k] = inner; }
+      if (raw[k]) { const inner = convertDestroyTarget(sanitizeFx(raw[k], kind, allowGrant, depth + 1)); if (inner) fx[k] = inner; }
     }
     if (raw.ifOwnCountAtLeast && typeof raw.ifOwnCountAtLeast === 'object') {
-      const inner = sanitizeFx(raw.ifOwnCountAtLeast.fx, kind, allowGrant, depth + 1);
+      const inner = convertDestroyTarget(sanitizeFx(raw.ifOwnCountAtLeast.fx, kind, allowGrant, depth + 1));
       if (inner) fx.ifOwnCountAtLeast = { n: clampInt(raw.ifOwnCountAtLeast.n, 1, 5, 3), fx: inner };
     }
     if (raw.choose && typeof raw.choose === 'object' && Array.isArray(raw.choose.options)) {
       const options = raw.choose.options.slice(0, 4)
-        .map(o => sanitizeFx(o, kind, false, depth + 1)).filter(Boolean);
+        .map(o => convertDestroyTarget(sanitizeFx(o, kind, false, depth + 1))).filter(Boolean);
       if (options.length) fx.choose = { pick: clampInt(raw.choose.pick, 1, options.length, 1), options };
     }
     if (raw.discardChoice && typeof raw.discardChoice === 'object') {
@@ -267,6 +277,10 @@ function sanitizeFx(raw, kind, allowGrant, depth) {
     if ((fx.dmgTarget || fx.destroyTarget || fx.debuffTarget || fx.setHpTarget || fx.tapTarget) && fx.buffTarget) delete fx.buffTarget;
     if ((fx.dmgTarget || fx.destroyTarget || fx.debuffTarget || fx.setHpTarget || fx.tapTarget) && fx.buffTargetTemp) delete fx.buffTargetTemp;
     if ((fx.dmgTarget || fx.destroyTarget || fx.debuffTarget || fx.setHpTarget || fx.tapTarget) && fx.grantLastwords) delete fx.grantLastwords;
+  } else if (raw.destroyTarget === true) {
+    // ラストワード・攻撃時・防御時など、プレイ時に対象を選べない場面の破壊は
+    // 解決時に対象を選ぶ destroyChoiceFoe に読み替えて保持する（黙って消さない）。
+    fx.destroyChoiceFoe = Math.max(fx.destroyChoiceFoe || 0, 1);
   }
   return Object.keys(fx).length ? fx : null;
 }

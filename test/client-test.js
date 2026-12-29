@@ -502,6 +502,18 @@ const PORT = 3469;
         !!saved && !!saved.fanfare && saved.fanfare.destroyTarget === true &&
         saved.fanfare.loseMaxEnergy === 1,
         JSON.stringify(saved && saved.fanfare));
+      // 付与ラストワード内の破壊も編集画面で選べて保存で消えない
+      check('破壊効果：付与の内側に「相手モンスターを選んで破壊」を選べる',
+        E2.T.addFxRow('heal', 'fx', 'grantLastwords') === true &&
+        E2.doc.getElementById('editor-list').innerHTML.includes('value="destroyChoiceFoe">相手モンスターを選んで破壊'));
+      const healRows2 = E2.T.getFxRows('heal', 'fx');
+      const gIdx2 = healRows2.findIndex(r => r.kind === 'grantLastwords');
+      E2.doc.getElementById(`edf-heal-fx-${gIdx2}-gkind`).value = 'destroyChoiceFoe';
+      E2.doc.getElementById(`edf-heal-fx-${gIdx2}-gval`).value = '1';
+      check('破壊効果：付与内の破壊を保存しても残る',
+        E2.T.saveEditor() === true &&
+        E2.T.loadSavedRaw().cards.heal.fx.grantLastwords.destroyChoiceFoe === 1,
+        JSON.stringify(E2.T.loadSavedRaw().cards.heal.fx));
     }
 
     // --- 召喚数値：編集画面で「出る数」を設定して保存できる ---
