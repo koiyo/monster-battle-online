@@ -665,5 +665,21 @@ function putFollower(g, pi, defId, opts = {}) {
 }
 
 
+{
+  // 思想犯：攻撃時に手札を捨てる選択肢は出ず、防御側が通常通りブロック選択できる
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  const atk = putFollower(g, 0, 'nz_yellow_shisohan');
+  const blk = putFollower(g, 1, 'nz_white_pawn');
+  const handBefore = me.hand.length;
+  const r = game.attack(g, 0, atk.uid, { type: 'leader' });
+  check('思想犯：攻撃でブロック選択待ちだけになる（捨てる選択肢なし）',
+    !r.error && !!g.pendingChoice && g.pendingChoice.kind === 'block' &&
+    g.pendingChoice.pi === 1 && g.pendingQueue.length === 0 && me.hand.length === handBefore,
+    JSON.stringify(g.pendingChoice));
+  const rb = game.resolveChoice(g, 1, 0, [blk.uid]);
+  check('思想犯：防御側がブロックできて戦闘が解決する',
+    !rb.error && !g.pendingChoice && foe.hp === 20 && atk.hp <= 0);
+}
+
 console.log(`\n結果: ${passes}件合格 / ${failures}件失敗`);
 process.exit(failures ? 1 : 0);

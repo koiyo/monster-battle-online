@@ -622,6 +622,28 @@ const PORT = 3469;
       check('タブ：自分のカードに戻れる（デッキ欄は常時表示）', TB.T.getEditorTab() === 'mine' &&
         vis('view-mine') && vis('editor-deck-box'));
     }
+    // --- 思想犯の攻撃：CPUのブロック選択がプレイヤーのターン中でも解決する ---
+    {
+      const B = loadPage(PORT);
+      B.doc.getElementById('btn-mode-cpu').click();
+      const g = B.T.lg;
+      g.turn = 0; g.turnCount = 2; g.pendingChoice = null; g.pendingQueue = [];
+      const mk = (uid, defId, atk, hp) => ({ uid, defId, atk, hp, maxHp: hp,
+        sick: false, attacked: false, granted: [], revivesUsed: 0, attacksUsed: 0,
+        tapped: false, tempAtk: 0, tempHp: 0 });
+      // 思想犯相当（1/2）で攻撃し、CPU側にブロック可能なゴーレム（3/5）を置く
+      g.players[0].field = [mk(888001, 'slime', 1, 2)];
+      g.players[1].field = [mk(888002, 'golem', 3, 5)];
+      const ra = B.T.localAttack(g, 0, 888001, { type: 'leader' });
+      check('思想犯の攻撃：ブロック選択待ちになる（捨てる選択肢は出ない）',
+        !ra.error && !!g.pendingChoice && g.pendingChoice.kind === 'block' &&
+        g.pendingChoice.pi === 1 && (!g.pendingQueue || g.pendingQueue.length === 0),
+        JSON.stringify(g.pendingChoice));
+      B.T.aiStep();
+      check('思想犯の攻撃：CPUがブロック選択を解決して戦闘が進む（詰まらない）',
+        !g.pendingChoice && g.players[0].field.length === 0 && g.players[1].hp === 20,
+        `pending=${JSON.stringify(g.pendingChoice)} hp=${g.players[1].hp}`);
+    }
   } catch (e) {
     check('クライアントテスト完了まで到達', false, e.message);
   } finally {

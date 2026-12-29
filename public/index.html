@@ -519,7 +519,8 @@ function doChoice(index, uids) {
     const r = LG_resolveChoice(lg, 0, index, uids || null);
     if (r && r.error) toast(r.error);
     afterLocal();
-    if (lg && lg.phase === 'playing' && lg.turn === 1) scheduleAi();
+    if (lg && lg.phase === 'playing' &&
+        (lg.turn === 1 || (lg.pendingChoice && lg.pendingChoice.pi === 1))) scheduleAi();
   }
 }
 let pendingShownKey = '';
@@ -559,7 +560,7 @@ function maybeShowPendingChoice(st) {
     showChoiceModal('天使の選択（1つ選ぶ）',
       ['自分の山札を2枚墓地へ送る', '自分のモンスター1体を破壊し、相手モンスターにランダム+2/+2を2回'],
       { min: 1, max: 1 }, (idxs) => doChoice(idxs[0], null), false);
-  } else {
+  } else if (st.pendingChoice.kind === 'returnToDeck' || st.pendingChoice.kind === 'discardFromHand') {
     const n = Math.min(st.pendingChoice.n, st.me.hand.length);
     const labels = st.me.hand.map(c => `${c.icon} ${c.name}（コスト${c.cost}）`);
     showChoiceModal(st.pendingChoice.kind === 'returnToDeck' ? `手札から${n}枚山札に戻す` : `手札から${n}枚捨てる`,
@@ -725,7 +726,7 @@ function render() {
       <span class="cost">${c.cost}</span><span class="ic">${c.icon}</span>
       <div class="nm">${c.name}</div>${stats}<div class="tx">${c.text}</div></div>`;
   }).join('');
-  $('btn-endturn').disabled = !st.isMyTurn || st.phase !== 'playing';
+  $('btn-endturn').disabled = !st.isMyTurn || st.phase !== 'playing' || !!st.pendingChoice || !!st.waitingChoice;
   // ヒント
   let hint = '';
   if (sel && sel.kind === 'attacker') hint = '攻撃対象を選んでください（相手リーダー、またはタップ中の相手モンスター）';
@@ -782,7 +783,7 @@ function bindBattleClicks() {
 function onHandClick(i) {
   if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
   if (!cur || !cur.isMyTurn || cur.phase !== 'playing') return;
-  if (cur.pendingChoice) { toast('先に選択をしてください'); return; }
+  if (cur.pendingChoice || cur.waitingChoice) { toast('先に選択をしてください'); return; }
   const c = cur.me.hand[i];
   if (!c) return;
   if (c.cost > cur.me.energy) { toast('エネルギーが足りません'); return; }
@@ -846,6 +847,7 @@ function onHandClick(i) {
 function onMinionClick(side, uid) {
   if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
   if (!cur || cur.phase !== 'playing') return;
+  if (cur.waitingChoice) { toast('相手が選択しています…'); return; }
   if (sel && sel.kind === 'attacker') {
     if (side === 'foe') { doAttack(sel.uid, { type: 'follower', uid }); return; }
     // 自分の別フォロワーを選んだら攻撃者を切り替え
@@ -879,7 +881,10 @@ function scheduleAi() {
   aiTimer = setTimeout(aiStep, 600);
 }
 function aiStep() {
-  if (mode !== 'cpu' || !lg || lg.phase !== 'playing' || lg.turn !== 1) return;
+  if (mode !== 'cpu' || !lg || lg.phase !== 'playing') return;
+  // CPUの選択待ち（プレイヤーの攻撃へのブロック等）はプレイヤーのターン中でも解決する。
+  // ここで turn!==1 を弾くとブロック選択が永遠に進まず詰まってしまう。
+  if (lg.turn !== 1 && !(lg.pendingChoice && lg.pendingChoice.pi === 1)) return;
   const me = lg.players[1], foe = lg.players[0];
   const myDef = (c) => me.cards[c.defId];
   const affordable = (c) => LG_effCost(me, c) <= me.energy;
@@ -1972,6 +1977,8 @@ if (document.addEventListener) {
 // テスト用フック（通常の利用では使わない）
 window.__MBTEST__ = {
   get cur() { return cur; },
+  get lg() { return lg; },
+  aiStep,
   get mode() { return mode; },
   sanitizeCardSetL, validateDeckL, resolveLoadoutL,
   loadSavedRaw, savedDeckLabel, startCpu,
