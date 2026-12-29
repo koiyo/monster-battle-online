@@ -109,6 +109,19 @@
   .deck-row .ed-ic{font-size:1.3rem;}
   .deck-row .deck-nm{font-weight:800;}
   .deck-row .ed-deck{margin-left:auto;}
+  .deck-main{flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:8px; padding:4px 6px; margin:-4px 0 -4px -6px; border:0; border-radius:10px; background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer;}
+  .deck-main:hover,.deck-main:focus-visible{background:var(--panel2); outline:1px solid var(--line);}
+  .deck-info{flex:1 1 auto; min-width:0;}
+  .deck-title{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+  .deck-summary{display:block; margin-top:2px; color:var(--muted); font-size:.76rem; line-height:1.45; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .deck-detail-chip{flex:0 0 auto; color:var(--accent); font-size:.75rem; font-weight:800;}
+  .card-detail-box{text-align:left; max-height:calc(100vh - 36px); overflow-y:auto;}
+  .card-detail-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+  .card-detail-head .ed-ic{font-size:2rem;}
+  .card-detail-head h2{margin:0;}
+  .card-detail-meta{margin-top:10px; color:var(--muted); font-size:.88rem; line-height:1.7;}
+  .card-detail-fx{margin:12px 0 0; padding-left:1.2em; line-height:1.7; font-size:.92rem;}
+  .card-detail-text{margin:12px 0 0; color:var(--muted); line-height:1.7; font-size:.88rem; white-space:pre-line;}
   .fx-slot{border-top:1px dashed var(--line); padding-top:8px;}
   .fx-slot-label{display:block; font-size:.72rem; color:var(--muted); margin-bottom:4px;}
   .fx-row{display:flex; gap:6px; align-items:center; margin-bottom:6px;}
@@ -204,7 +217,7 @@
     <div class="online-box" id="editor-deck-box" style="border-color:var(--accent);">
       <h3 style="margin:0 0 8px;">📥 デッキに入っているカード（<span id="deck-sec-total">0</span> / 30枚）</h3>
       <div id="editor-deck-list"></div>
-      <p class="note" style="margin:8px 0 0;">いまデッキに入っているのはここに出ているカードだけです。枚数の調整はここでも、下の全カード一覧でもできます。</p>
+      <p class="note" style="margin:8px 0 0;">いまデッキに入っているのはここに出ているカードだけです。カード名をタップ（PCではホバー／スマホでは長押しでも可）すると内容・効果の詳細が見られます。枚数の調整はここでも、下の全カード一覧でもできます。</p>
     </div>
     <div id="view-mine">
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
@@ -381,6 +394,21 @@
       <p>・「カード編集・デッキ」で自分だけのカードと30枚デッキを作って持ち込むこともできます（オンライン対戦では各自が自分のデッキを持ち込みます）。</p>
     </div>
     <div class="btnrow"><button type="button" class="btn primary" id="btn-rules-close">閉じる</button></div>
+  </div>
+</div>
+
+<!-- デッキ内カードの詳細 -->
+<div class="overlay hidden" id="overlay-card-detail">
+  <div class="box card-detail-box" id="card-detail-box" role="dialog" aria-modal="true" aria-labelledby="card-detail-name">
+    <div class="card-detail-head">
+      <span class="ed-ic" id="card-detail-icon"></span>
+      <h2 id="card-detail-name">カード詳細</h2>
+      <span id="card-detail-tags"></span>
+    </div>
+    <div class="card-detail-meta" id="card-detail-meta"></div>
+    <ul class="card-detail-fx" id="card-detail-fx"></ul>
+    <p class="card-detail-text" id="card-detail-text"></p>
+    <div class="btnrow"><button type="button" class="btn primary" id="btn-card-detail-close">閉じる</button></div>
   </div>
 </div>
 
@@ -1202,7 +1230,61 @@ function setEditorStatus(t) { $('editor-status').textContent = t; }
 function optionsHtml(opts, curVal) {
   return opts.map(([v, label]) => `<option value="${v}"${v === curVal ? ' selected' : ''}>${label}</option>`).join('');
 }
+function cardTypeLabel(d) {
+  return d && d.type === 'follower' ? 'フォロワー' : d && d.type === 'field' ? 'フィールド' : 'スペル';
+}
+function cardMetaText(d) {
+  const parts = [`コスト${d.cost}`, cardTypeLabel(d)];
+  if (d.attr) parts.push(`${d.attr}属性`);
+  if (d.type === 'follower') parts.push(`攻撃${d.atk} / 体力${d.hp}`);
+  return parts.join('　');
+}
+function cardFxLines(d) {
+  // describeCard の先頭の「○属性」はメタ情報側にも出すため、詳細・概要では重複させない。
+  return describeCardL(d).filter(t => t !== `${d.attr}属性`);
+}
+function cardSummaryText(d) {
+  const fx = cardFxLines(d);
+  const body = fx.length ? fx.join('／') : (d.text || '効果なし');
+  return `${cardMetaText(d)}　${body}`;
+}
+function cardDetailText(d, cnt) {
+  const lines = [`${d.icon || ''} ${d.name}`, cardMetaText(d)];
+  if (cnt != null) lines.push(`デッキに${cnt}枚`);
+  const fx = cardFxLines(d);
+  lines.push(...(fx.length ? fx : ['効果なし']));
+  if (d.text) lines.push(d.text);
+  return lines.join('\n');
+}
+function showCardDetail(id) {
+  if (!editState || !editState.cards[id]) return false;
+  // 編集中の入力（名前・コスト・効果など）を詳細にも反映する。
+  syncEditorInputs();
+  const d = editState.cards[id];
+  if (!d) return false;
+  const cnt = editState.counts[id] || 0;
+  const fx = cardFxLines(d);
+  $('card-detail-box').style.borderTop = `5px solid ${d.color || 'var(--line)'}`;
+  $('card-detail-icon').textContent = d.icon || '';
+  $('card-detail-name').textContent = d.name || 'カード詳細';
+  $('card-detail-tags').innerHTML =
+    `<span class="f-tag">${cardTypeLabel(d)}</span>${d.attr ? ` <span class="f-tag">${esc(d.attr)}</span>` : ''}`;
+  $('card-detail-meta').textContent = `${cardMetaText(d)}　デッキに${cnt}枚`;
+  $('card-detail-fx').innerHTML = (fx.length ? fx : ['効果なし']).map(t => `<li>${esc(t)}</li>`).join('');
+  $('card-detail-text').textContent = d.text || '';
+  $('card-detail-text').classList.toggle('hidden', !d.text);
+  hideTip();
+  $('overlay-card-detail').classList.remove('hidden');
+  refreshDeckSection();
+  return true;
+}
+function closeCardDetail() {
+  const el = $('overlay-card-detail');
+  if (el) el.classList.add('hidden');
+}
 // 画面上部の「デッキに入っているカード」欄を描き直す（デッキ内カードだけを一覧表示）。
+// 各行の左側（アイコン・名前・概要）をタップすると詳細モーダル、
+// ホバー／長押しでは対戦画面と同じ効果ツールチップが出る。枚数ボタンはそのまま使える。
 function refreshDeckSection() {
   const box = $('editor-deck-list');
   if (!box || !editState) return;
@@ -1215,11 +1297,19 @@ function refreshDeckSection() {
     const d = editState.cards[id];
     const cnt = editState.counts[id] || 0;
     return `<div class="deck-row">
-      <span class="ed-ic">${esc(d.icon)}</span><span class="deck-nm">${esc(d.name)}</span>
-      <span class="f-tag">${d.type === 'follower' ? 'フォロワー' : d.type === 'field' ? 'フィールド' : 'スペル'}</span>
+      <button type="button" class="deck-main" data-detail="${esc(id)}" data-tip="${esc(cardDetailText(d, cnt))}" aria-label="${esc(d.name)}の詳細を見る">
+        <span class="ed-ic">${esc(d.icon)}</span>
+        <span class="deck-info">
+          <span class="deck-title"><span class="deck-nm">${esc(d.name)}</span>
+          <span class="f-tag">${cardTypeLabel(d)}</span>${d.attr ? `<span class="f-tag">${esc(d.attr)}</span>` : ''}</span>
+          <span class="deck-summary">${esc(cardSummaryText(d))}</span>
+        </span>
+        <span class="deck-detail-chip">詳細 ›</span>
+      </button>
       <span class="ed-deck">デッキ <button type="button" class="step" data-dec="${esc(id)}">−</button><span class="cnt" data-count-for="${esc(id)}">${cnt}</span><button type="button" class="step" data-inc="${esc(id)}">＋</button> 枚</span>
     </div>`;
   }).join('');
+  document.querySelectorAll('#editor-deck-list .deck-main').forEach(el => bindTip(el));
 }
 let editorFilter = 'all';
 function editorVisible(id) {
@@ -1838,6 +1928,10 @@ $('editor-file').addEventListener('change', (e) => {
 });
 function onEditorClick(e) {
   if (!editState || !e.target || !e.target.dataset) return;
+  if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
+  const detailEl = e.target.dataset.detail ? e.target
+    : (e.target.closest ? e.target.closest('[data-detail]') : null);
+  if (detailEl && detailEl.dataset && detailEl.dataset.detail) { showCardDetail(detailEl.dataset.detail); return; }
   if (e.target.dataset.addfx) { addFxRow(e.target.dataset.addfx, e.target.dataset.slot); return; }
   if (e.target.dataset.delfx) { removeFxRow(e.target.dataset.delfx, e.target.dataset.slot, parseInt(e.target.dataset.idx, 10)); return; }
   if (e.target.dataset.dup) { duplicateCard(e.target.dataset.dup); return; }
@@ -1867,6 +1961,13 @@ const openRules = () => $('overlay-rules').classList.remove('hidden');
 $('btn-rules-top').onclick = openRules;
 $('btn-rules2').onclick = openRules;
 $('btn-rules-close').onclick = () => $('overlay-rules').classList.add('hidden');
+$('btn-card-detail-close').onclick = closeCardDetail;
+$('overlay-card-detail').addEventListener('click', (e) => {
+  if (e.target === $('overlay-card-detail')) closeCardDetail();
+});
+if (document.addEventListener) {
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCardDetail(); });
+}
 
 // テスト用フック（通常の利用では使わない）
 window.__MBTEST__ = {
@@ -1886,6 +1987,7 @@ window.__MBTEST__ = {
   setEditorFilter: (a) => { syncEditorInputs(); editorFilter = a; renderEditor(); },
   getSharedCards: () => sharedCards, ownerToken,
   addFxRow, removeFxRow, describeFxL, describeCardL, refreshDeckSection, isTargetOptionalL,
+  showCardDetail, closeCardDetail, cardSummaryText, cardDetailText,
   getFxRows: (id, slot) => { syncEditorInputs(); return fxSlotRows(id, slot); },
   // CPU対戦用ローカルエンジンの直接検証フック
   localNewGame: (rawLoadout) => {

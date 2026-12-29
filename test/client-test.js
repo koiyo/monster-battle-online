@@ -440,6 +440,53 @@ const PORT = 3469;
       N2.doc.getElementById('deck-sec-total').textContent === '29',
       N2.doc.getElementById('deck-sec-total').textContent);
 
+    // --- デッキ内カードの内容・効果表示（概要＋詳細モーダル＋ツールチップ） ---
+    {
+      const D2 = loadPage(PORT);
+      D2.T.openEditor();
+      const deckHtml = D2.doc.getElementById('editor-deck-list').innerHTML;
+      check('デッキ詳細：デッキ欄の各行に詳細ボタンと効果ツールチップ（data-tip）が付く',
+        deckHtml.includes('data-detail="dragon"') && deckHtml.includes('data-tip=') &&
+        deckHtml.includes('詳細 ›'));
+      check('デッキ詳細：デッキ欄にコスト・スタッツ・効果の大まかな内容が出る',
+        deckHtml.includes('コスト6') && deckHtml.includes('攻撃5 / 体力5') &&
+        deckHtml.includes('相手フォロワー全体に2ダメージ'));
+      check('デッキ詳細：詳細を開くと名前・コスト・スタッツ・効果全文・枚数が見える',
+        D2.T.showCardDetail('dragon') === true &&
+        !D2.doc.getElementById('overlay-card-detail').classList.contains('hidden') &&
+        D2.doc.getElementById('card-detail-name').textContent === 'ドラゴン' &&
+        D2.doc.getElementById('card-detail-meta').textContent.includes('コスト6') &&
+        D2.doc.getElementById('card-detail-meta').textContent.includes('攻撃5 / 体力5') &&
+        D2.doc.getElementById('card-detail-meta').textContent.includes('デッキに1枚') &&
+        D2.doc.getElementById('card-detail-fx').innerHTML.includes('相手フォロワー全体に2ダメージ'));
+      D2.doc.getElementById('btn-card-detail-close').click();
+      check('デッキ詳細：閉じるボタンで詳細モーダルが閉じる',
+        D2.doc.getElementById('overlay-card-detail').classList.contains('hidden'));
+      // 編集中の入力も詳細に反映される
+      D2.doc.getElementById('edf-dragon-name').value = '改ドラゴン';
+      D2.doc.getElementById('edf-dragon-cost').value = '7';
+      check('デッキ詳細：編集中の名前・コスト変更が詳細に反映される',
+        D2.T.showCardDetail('dragon') === true &&
+        D2.doc.getElementById('card-detail-name').textContent === '改ドラゴン' &&
+        D2.doc.getElementById('card-detail-meta').textContent.includes('コスト7'));
+      D2.T.closeCardDetail();
+      // 謎メンツ／みんなのカードのタブでもデッキ欄は常時表示で詳細が見える
+      D2.T.importNazoCard('nz_red_dokugan', false);
+      D2.T.setDeckCount('nz_red_dokugan', 1);
+      D2.T.refreshDeckSection();
+      D2.doc.getElementById('tab-nazo').click();
+      check('デッキ詳細：謎メンツタブでもデッキ欄から色・効果つき詳細が見える',
+        D2.T.showCardDetail('nz_red_dokugan') === true &&
+        D2.doc.getElementById('card-detail-meta').textContent.includes('赤属性') &&
+        D2.doc.getElementById('card-detail-fx').innerHTML.length > 0);
+      D2.T.closeCardDetail();
+      D2.doc.getElementById('tab-shared').click();
+      check('デッキ詳細：みんなのカードタブでもデッキ欄の詳細ボタンが残る',
+        D2.doc.getElementById('editor-deck-list').innerHTML.includes('data-detail="nz_red_dokugan"') &&
+        D2.T.showCardDetail('nz_red_dokugan') === true);
+      D2.T.closeCardDetail();
+    }
+
     // --- 召喚数値：編集画面で「出る数」を設定して保存できる ---
     const O2 = loadPage(PORT);
     O2.T.openEditor();
