@@ -924,8 +924,12 @@ function onManaDestroyed(g, pi, n) {
 }
 
 // 選択待ちを積む（既に選択待ちがあれば待ち行列へ）。
+// choiceId は選択ごとに一意。クライアントが「同じ選択の再送」と
+// 「新しい選択」を区別し、モーダルの出し直し判定に使う。
 function enqueueChoice(g, choice) {
   if (!g.pendingQueue) g.pendingQueue = [];
+  g.choiceSeq = (g.choiceSeq || 0) + 1;
+  choice.choiceId = g.choiceSeq;
   if (g.pendingChoice) g.pendingQueue.push(choice);
   else g.pendingChoice = choice;
 }
@@ -1994,10 +1998,18 @@ function resolveChoice(g, pi, index, uids) {
     checkEnd(g);
     return { ok: true };
   }
-  advanceChoice(g);
   if (kind === 'returnToDeck' || kind === 'discardFromHand') {
-    let list = Array.isArray(uids) ? uids.slice(0, n) : [];
-    if (!list.length) list = shuffle(me.hand.slice()).slice(0, n).map(c => c.uid);
+    // 手札からちょうど n 枚（手札が足りなければある分だけ）を選ぶ選択。
+    // 不正・不足・重複した uid では解決せず、選択待ちのままにする
+    // （空選択でランダムに捨てると、対人戦で意図しない解決になってしまう）。
+    const need = Math.min(n, me.hand.length);
+    const list = Array.isArray(uids) ? [...new Set(uids)] : [];
+    if (list.length !== need || list.some(uid => !me.hand.some(c => c.uid === uid))) {
+      return { error: kind === 'returnToDeck'
+        ? `手札から${need}枚選んで山札に戻してください`
+        : `手札から${need}枚選んで捨ててください` };
+    }
+    advanceChoice(g);
     let done = 0;
     for (const uid of list) {
       const i = me.hand.findIndex(c => c.uid === uid);
@@ -2011,6 +2023,10 @@ function resolveChoice(g, pi, index, uids) {
     checkEnd(g);
     return { ok: true };
   }
+  if (kind === 'tenshi' && index !== 0 && index !== 1) {
+    return { error: '天使の選択を選んでください' };
+  }
+  advanceChoice(g);
   if (kind === 'tenshi') {
     if (index === 1) {
       const t = aliveField(me).sort((a, b) => effAtk(g, pi, a) - effAtk(g, pi, b))[0];
@@ -2317,7 +2333,8 @@ function viewFor(g, pi) {
     } : null,
     foe: pub(foe, 1 - pi),
     pendingChoice: g.pendingChoice && g.pendingChoice.pi === pi ? {
-      kind: g.pendingChoice.kind, n: g.pendingChoice.n || 1, min: g.pendingChoice.min != null ? g.pendingChoice.min : null,
+      kind: g.pendingChoice.kind, choiceId: g.pendingChoice.choiceId || null,
+      n: g.pendingChoice.n || 1, min: g.pendingChoice.min != null ? g.pendingChoice.min : null,
       amount: g.pendingChoice.amount || 0, sourceName: g.pendingChoice.sourceName || null,
       side: g.pendingChoice.side || null, label: g.pendingChoice.label || null,
       atkAtMost: g.pendingChoice.atkAtMost != null ? g.pendingChoice.atkAtMost : null,

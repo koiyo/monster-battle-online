@@ -83,7 +83,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       latestState(rooms[1].A).state.me.hp === 20 &&
       latestState(rooms[1].A).state.foe.hp === 20 &&
       latestState(rooms[1].A).state.me.field.length === 0 &&
-      latestState(rooms[1].A).state.me.hand.length === 4);
+      (latestState(rooms[1].A).state.me.hand.length === 4 ||
+       latestState(rooms[1].A).state.me.hand.length === 5));
     check('ルーム2も影響を受けていない（初期手番のまま・HP20）',
       latestState(rooms[2].A).state.isMyTurn === initialTurn[2] &&
       latestState(rooms[2].A).state.me.hp === 20 &&

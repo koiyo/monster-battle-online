@@ -136,6 +136,7 @@ npm start     # サーバー起動（http://localhost:3000）
 ```bash
 npm test           # 単体＋統合テスト
 npm run test:multi # 複数ルーム同時進行（9件）
+npm run test:online # オンライン対人の選択フロー（ブロック／対象・手札選択、24件）
 npm run test:client # クライアント画面テスト
 npm run test:shared # みんなのカード共有プール（20件）
 npm run test:nazo  # 謎メンツプリセット

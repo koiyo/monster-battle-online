@@ -643,6 +643,28 @@ const PORT = 3469;
       check('思想犯の攻撃：CPUがブロック選択を解決して戦闘が進む（詰まらない）',
         !g.pendingChoice && g.players[0].field.length === 0 && g.players[1].hp === 20,
         `pending=${JSON.stringify(g.pendingChoice)} hp=${g.players[1].hp}`);
+      // 未知の選択種別は「手札から捨てる」表示に落ちない
+      const stUnknown = B.T.localView(g, 0);
+      stUnknown.pendingChoice = { kind: 'unknownKind', choiceId: 999001, n: 1 };
+      B.T.maybeShowPendingChoice(stUnknown);
+      check('選択表示：未知の種別は汎用モーダルで出る（捨てる表示にならない）',
+        !B.doc.getElementById('overlay-choice').classList.contains('hidden') &&
+        B.doc.getElementById('choice-title').textContent === '選択してください' &&
+        B.doc.getElementById('choice-options').innerHTML.includes('選択する') &&
+        !B.doc.getElementById('choice-options').innerHTML.includes('捨てる'));
+      B.T.closeChoiceModal();
+      // 選択が拒否されたらモーダルを出し直す（閉じたまま詰まらない）
+      g.pendingChoice = { pi: 0, kind: 'discardFromHand', n: 1, choiceId: 999002 };
+      g.pendingQueue = [];
+      B.T.maybeShowPendingChoice(B.T.localView(g, 0));
+      B.T.closeChoiceModal();
+      B.T.doChoice(0, [999999999]);
+      check('選択表示：不正な手札選択が拒否されてもモーダルが出し直される',
+        !!g.pendingChoice && g.pendingChoice.kind === 'discardFromHand' &&
+        !B.doc.getElementById('overlay-choice').classList.contains('hidden') &&
+        B.doc.getElementById('choice-title').textContent.includes('捨てる'));
+      B.T.closeChoiceModal();
+      g.pendingChoice = null;
     }
   } catch (e) {
     check('クライアントテスト完了まで到達', false, e.message);

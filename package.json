@@ -13,6 +13,7 @@
     "start": "node server.js",
     "test": "node test/test.js",
     "test:multi": "node test/multi-room-test.js",
+    "test:online": "node test/online-choice-test.js",
     "test:client": "node test/client-test.js",
     "test:shared": "node test/shared-test.js",
     "test:nazo": "node test/nazoments-test.js"

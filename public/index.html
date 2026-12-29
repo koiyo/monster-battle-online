@@ -517,7 +517,7 @@ function doChoice(index, uids) {
   if (mode === 'online') { wsSend({ type: 'choice', index, uids: uids || null }); }
   else {
     const r = LG_resolveChoice(lg, 0, index, uids || null);
-    if (r && r.error) toast(r.error);
+    if (r && r.error) { toast(r.error); pendingShownKey = ''; }
     afterLocal();
     if (lg && lg.phase === 'playing' &&
         (lg.turn === 1 || (lg.pendingChoice && lg.pendingChoice.pi === 1))) scheduleAi();
@@ -526,7 +526,7 @@ function doChoice(index, uids) {
 let pendingShownKey = '';
 function maybeShowPendingChoice(st) {
   if (!st.pendingChoice || st.phase !== 'playing') { pendingShownKey = ''; return; }
-  const key = `${st.turnCount}-${st.pendingChoice.kind}-${st.pendingChoice.attacker ? st.pendingChoice.attacker.uid : ''}-${st.me.hand.length}-${st.me.deckCount}-${st.foe ? st.foe.field.map(f => f.uid + ':' + f.hp).join(',') : ''}-${st.me.field.map(f => f.uid + ':' + f.hp + ':' + (f.tapped ? 1 : 0)).join(',')}`;
+  const key = `${st.pendingChoice.choiceId != null ? st.pendingChoice.choiceId : ''}-${st.turnCount}-${st.pendingChoice.kind}-${st.pendingChoice.attacker ? st.pendingChoice.attacker.uid : ''}-${st.me.hand.length}-${st.me.deckCount}-${st.foe ? st.foe.field.map(f => f.uid + ':' + f.hp).join(',') : ''}-${st.me.field.map(f => f.uid + ':' + f.hp + ':' + (f.tapped ? 1 : 0)).join(',')}`;
   if (pendingShownKey === key) return;
   pendingShownKey = key;
   if (st.pendingChoice.kind === 'block') {
@@ -566,6 +566,10 @@ function maybeShowPendingChoice(st) {
     showChoiceModal(st.pendingChoice.kind === 'returnToDeck' ? `手札から${n}枚山札に戻す` : `手札から${n}枚捨てる`,
       labels, { min: n, max: n },
       (idxs) => doChoice(0, idxs.map(i => st.me.hand[i].uid)), false);
+  } else {
+    // 未知の選択種別でも「手札から捨てる」等に落とさず、汎用の選択として出す
+    showChoiceModal('選択してください', ['選択する'],
+      { min: 1, max: 1 }, () => doChoice(0, null), false);
   }
 }
 
@@ -774,6 +778,7 @@ function bindBattleClicks() {
   });
   $('panel-foe').onclick = (e) => {
     if (e.target.closest('.minion')) return;
+    if (cur && (cur.pendingChoice || cur.waitingChoice)) { toast('先に選択をしてください'); return; }
     if (sel && sel.kind === 'attacker') doAttack(sel.uid, { type: 'leader' });
     else if (sel && sel.kind === 'spell' && sel.needsTarget === 'foeOrLeader') {
       doPlay(sel.handIndex, Object.assign({}, sel.extra || {}, { side: 'leader' }));
@@ -847,6 +852,7 @@ function onHandClick(i) {
 function onMinionClick(side, uid) {
   if (tipSuppressClick) { tipSuppressClick = false; hideTip(); return; } // 長押しでツールチップを見た直後のタップは無効
   if (!cur || cur.phase !== 'playing') return;
+  if (cur.pendingChoice) { toast('先に選択をしてください'); return; }
   if (cur.waitingChoice) { toast('相手が選択しています…'); return; }
   if (sel && sel.kind === 'attacker') {
     if (side === 'foe') { doAttack(sel.uid, { type: 'follower', uid }); return; }
@@ -917,6 +923,11 @@ function aiStep() {
       pool.sort((a, b) => pc.side === 'own' ? b.hp - a.hp : b.atk - a.atk);
       const n = Math.min(pc.n || 1, pool.length);
       LG_resolveChoice(lg, 1, 0, pool.slice(0, n).map(f => f.uid));
+    } else if (pc.kind === 'returnToDeck' || pc.kind === 'discardFromHand') {
+      const n = Math.min(pc.n || 1, me.hand.length);
+      LG_resolveChoice(lg, 1, 0, me.hand.slice(0, n).map(c => c.uid));
+    } else if (pc.kind === 'tenshi') {
+      LG_resolveChoice(lg, 1, 0, null);
     } else LG_resolveChoice(lg, 1, 0, null);
     afterLocal();
     if (lg.phase === 'playing' && lg.turn === 1 && !(lg.pendingChoice && lg.pendingChoice.pi === 0)) return scheduleAi();
@@ -1043,6 +1054,11 @@ function connect(onOpen) {
     } else if (m.type === 'error') {
       toast(m.message);
       setStatus(m.message);
+      // 選択がサーバーに拒否された場合、閉じたモーダルを出し直して詰まらないようにする
+      if (cur && cur.pendingChoice && $('overlay-choice').classList.contains('hidden')) {
+        pendingShownKey = '';
+        maybeShowPendingChoice(cur);
+      }
     }
   };
   ws.onclose = () => setStatus('接続が切れました。再接続するにはロビーの「前の対戦に戻る」を使ってください。');
@@ -2006,6 +2022,7 @@ window.__MBTEST__ = {
   localAttack: (g, pi, uid, target) => LG_attack(g, pi, uid, target),
   localResolveChoice: (g, pi, index, uids) => LG_resolveChoice(g, pi, index, uids),
   localView: (g, pi) => LG_viewFor(g, pi),
+  maybeShowPendingChoice, closeChoiceModal, doChoice,
 };
 </script>
 </body>
