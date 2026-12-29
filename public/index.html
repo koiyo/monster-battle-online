@@ -369,13 +369,15 @@
       <p>・相手リーダーのHP（20）を0にしたら勝ち。</p>
       <p>・先攻・後攻は対戦開始時にランダムで決まります。</p>
       <p>・カードにカーソルを合わせる（スマホでは長押し）と、そのカードの効果を全部読めます。</p>
-      <p>・ターン開始時にエネルギーの最大値が+1（上限10）＆全回復し、カードを1枚引く（先攻の1ターン目だけ引かない）。手札は最大9枚、デッキは30枚。</p>
+      <p>・初期手札は先攻4枚・後攻5枚。エネルギーは3コススタート（デッキの色が2色で2、3色で1…下限1）、ターン開始時に最大値+1（<b>上限20</b>）＆全回復し、カードを1枚引く（先攻の1ターン目だけ引かない）。手札は最大9枚、デッキは30枚ちょうど。</p>
       <p>・フォロワー（モンスター）はコストを払って場に出す。場には最大5体まで。出してすぐのターンは攻撃できない（<b>召喚酔い</b>）。ただし<b>疾走</b>持ちはすぐ攻撃できる。</p>
-      <p>・自分のターンに、フォロワーは1回ずつ攻撃できる。相手フォロワーを攻撃すると、お互いの攻撃力分を同時に受け合う。</p>
-      <p>・<b>守護</b>のフォロワーがいる間、相手はリーダーや他のフォロワーを攻撃できず、守護を攻撃しなければならない。</p>
+      <p>・自分のターンに、フォロワーは1回ずつ攻撃できる。攻撃すると<b>タップ</b>し、自分のターン開始時にアンタップする。先攻1ターン目は攻撃できない。</p>
+      <p>・攻撃対象は原則<b>相手リーダーかタップ中のモンスター</b>。アンタップのモンスターは直接攻撃できない（「アンタップしているモンスターをアタックできる」カードは例外）。タップ中のモンスターは反撃しない。</p>
+      <p>・リーダーへの攻撃は、防御側が<b>アンタップのモンスター1体でブロック</b>できる（全モンスターがブロック可能、タップ中は不可、召喚酔い中でも可）。ブロックしたモンスターはタップし、攻撃側と戦闘する。</p>
+      <p>・<b>守護</b>がアンタップでいる間、リーダーへの攻撃は守護で必ずブロックしなければならない。「ブロックされない」攻撃はブロックできない。</p>
       <p>・<b>ファンファーレ</b>は場に出たとき、<b>ラストワード</b>は破壊されたときに発動する。</p>
       <p>・カード編集で作れる<b>付与</b>の効果は、場に出ている自分のフォロワー1体にラストワードなどの効果を追加する（対象は選ばなくてもカード自体は使える）。付与された効果は、そのフォロワーが破壊されたときに発動する。</p>
-      <p>・山札が尽きたら捨て札をシャッフルして使い回す。それも無いと引くたびに1ダメージ。</p>
+      <p>・山札からカードを引けなかったら<b>LOで負け</b>（ターン開始ドローも効果ドローも同じ）。捨て札の再シャッフルはしない。</p>
       <p>・「カード編集・デッキ」で自分だけのカードと30枚デッキを作って持ち込むこともできます（オンライン対戦では各自が自分のデッキを持ち込みます）。</p>
     </div>
     <div class="btnrow"><button type="button" class="btn primary" id="btn-rules-close">閉じる</button></div>
@@ -397,6 +399,7 @@ const describeFxL = describeFx, describeCardL = describeCard, isTargetOptionalL 
 const LG_newGame = newGame, LG_startGame = startGame, LG_playCard = playCard;
 const LG_attack = attack, LG_endTurn = endTurn, LG_surrender = surrender, LG_restart = restart;
 const LG_resolveChoice = resolveChoice, LG_effCost = effCost;
+const LG_deckColorCount = deckColorCount, LG_startEnergyFor = startEnergyFor;
 function LG_viewFor(g, pi) {
   const v = viewFor(g, pi);
   v.foeJoined = g.players.length > 1; v.foeConnected = true;
@@ -494,10 +497,33 @@ function doChoice(index, uids) {
 let pendingShownKey = '';
 function maybeShowPendingChoice(st) {
   if (!st.pendingChoice || st.phase !== 'playing') { pendingShownKey = ''; return; }
-  const key = `${st.turnCount}-${st.pendingChoice.kind}-${st.me.hand.length}-${st.me.deckCount}-${st.foe ? st.foe.field.map(f => f.uid + ':' + f.hp).join(',') : ''}`;
+  const key = `${st.turnCount}-${st.pendingChoice.kind}-${st.pendingChoice.attacker ? st.pendingChoice.attacker.uid : ''}-${st.me.hand.length}-${st.me.deckCount}-${st.foe ? st.foe.field.map(f => f.uid + ':' + f.hp).join(',') : ''}-${st.me.field.map(f => f.uid + ':' + f.hp + ':' + (f.tapped ? 1 : 0)).join(',')}`;
   if (pendingShownKey === key) return;
   pendingShownKey = key;
-  if (st.pendingChoice.kind === 'dmgChoiceFoe') {
+  if (st.pendingChoice.kind === 'block') {
+    const atk = st.pendingChoice.attacker;
+    const blockers = st.me.field.filter(f => !f.tapped && !f.cantBlock);
+    const labels = blockers.map(f => `${f.icon} ${f.name}（⚔${f.atk} ❤${f.hp}）${f.ward ? ' 守護' : ''}でブロック`);
+    if (!st.pendingChoice.mustBlock) labels.push('ブロックしない');
+    const disabled = blockers.map(f => st.pendingChoice.mustBlock && !f.ward);
+    if (!st.pendingChoice.mustBlock) disabled.push(false);
+    showChoiceModal(`${atk ? atk.icon + ' ' + atk.name + '（⚔' + atk.atk + '）' : '相手モンスター'}のリーダーへの攻撃：ブロックする？`,
+      labels, { min: 1, max: 1 }, (idxs) => {
+        const i = idxs[0];
+        doChoice(0, i < blockers.length ? [blockers[i].uid] : []);
+      }, false, disabled);
+  } else if (st.pendingChoice.kind === 'targetFx') {
+    const pc = st.pendingChoice;
+    let pool = pc.side === 'own' ? st.me.field.slice()
+      : pc.side === 'any' ? [...st.me.field, ...st.foe.field] : st.foe.field.slice();
+    if (pc.atkAtMost != null) pool = pool.filter(f => f.atk <= pc.atkAtMost);
+    if (pc.excludeUid != null) pool = pool.filter(f => f.uid !== pc.excludeUid);
+    const labels = pool.map(f => `${f.icon} ${f.name}（⚔${f.atk} ❤${f.hp}）`);
+    const max = Math.min(pc.n || 1, pool.length);
+    const min = Math.min(pc.min != null ? pc.min : 1, pool.length);
+    showChoiceModal(`${pc.sourceName ? pc.sourceName + '：' : ''}${pc.label || '対象を選ぶ'}`,
+      labels, { min, max }, (idxs) => doChoice(0, idxs.map(i => pool[i].uid)), false);
+  } else if (st.pendingChoice.kind === 'dmgChoiceFoe') {
     const labels = st.foe.field.map(f => `${f.icon} ${f.name}（⚔${f.atk} ❤${f.hp}）`);
     showChoiceModal(`${st.pendingChoice.sourceName ? st.pendingChoice.sourceName + '：' : ''}相手モンスター1体に${st.pendingChoice.amount}ダメージ`,
       labels, { min: 1, max: 1 }, (idxs) => doChoice(0, [st.foe.field[idxs[0]].uid]), false);
@@ -521,6 +547,7 @@ function doPlay(handIndex, target) {
     const r = LG_playCard(lg, 0, handIndex, target || null);
     if (r && r.error) { toast(r.error); }
     afterLocal();
+    if (lg && lg.phase === 'playing' && lg.pendingChoice && lg.pendingChoice.pi === 1) scheduleAi();
   }
 }
 function doAttack(attackerUid, target) {
@@ -530,6 +557,7 @@ function doAttack(attackerUid, target) {
     const r = LG_attack(lg, 0, attackerUid, target);
     if (r && r.error) { toast(r.error); }
     afterLocal();
+    if (lg && lg.phase === 'playing' && lg.pendingChoice && lg.pendingChoice.pi === 1) scheduleAi();
   }
 }
 function doEndTurn() {
@@ -598,8 +626,12 @@ function minionHtml(f, side) {
   if (sel && sel.kind === 'attacker' && sel.uid === f.uid) cls += ' selected';
   if (sel) {
     if (sel.kind === 'attacker' && side === 'foe') {
-      const wards = cur.foe.field.filter(x => x.ward);
-      if (!wards.length || f.ward) cls += ' targetable';
+      const attacker = cur.me.field.find(x => x.uid === sel.uid);
+      const untappedWards = cur.foe.field.filter(x => x.ward && !x.tapped && !x.cantBlock);
+      const directable = (f.tapped || (attacker && attacker.attackUntapped)) &&
+        !(attacker && attacker.cantAttackFollower) &&
+        (!untappedWards.length || f.ward || (attacker && attacker.unblockable));
+      if (directable) cls += ' targetable';
     }
     if (sel.kind === 'spell' && (sel.needsTarget === 'foe' || sel.needsTarget === 'foeOrLeader') && side === 'foe') cls += ' targetable';
     if (sel.kind === 'spell' && sel.needsTarget === 'own' && side === 'me') cls += ' targetable';
@@ -631,7 +663,8 @@ function render() {
     $('foe-deck').textContent = `山札 ${st.foe.deckCount}枚` + (st.foe.fieldCard ? `　フィールド：${st.foe.fieldCard.icon}${st.foe.fieldCard.name}` : '');
     $('foe-handbacks').innerHTML = Array.from({ length: st.foe.handCount }, () => '<div class="cardback"></div>').join('');
     $('foe-field').innerHTML = fieldHtml(st.foe.field, 'foe');
-    const foePanelTargetable = (sel && sel.kind === 'attacker' && st.foe.field.every(f => !f.ward)) || (sel && sel.kind === 'spell' && sel.needsTarget === 'foeOrLeader');
+    const selAttacker = sel && sel.kind === 'attacker' ? st.me.field.find(f => f.uid === sel.uid) : null;
+    const foePanelTargetable = (selAttacker && !selAttacker.cantAttackLeader) || (sel && sel.kind === 'spell' && sel.needsTarget === 'foeOrLeader');
     $('panel-foe').classList.toggle('targetable', !!foePanelTargetable);
   }
   // 自分
@@ -667,7 +700,8 @@ function render() {
   $('btn-endturn').disabled = !st.isMyTurn || st.phase !== 'playing';
   // ヒント
   let hint = '';
-  if (sel && sel.kind === 'attacker') hint = '攻撃対象を選んでください（相手フォロワーか相手リーダー）';
+  if (sel && sel.kind === 'attacker') hint = '攻撃対象を選んでください（相手リーダー、またはタップ中の相手モンスター）';
+  else if (st.waitingChoice) hint = st.waitingChoice.kind === 'block' ? '相手がブロックするか選んでいます…' : '相手が選択しています…';
   else if (sel && sel.kind === 'spell') hint = (sel.needsTarget === 'foe' ? '対象の相手モンスターを選んでください' : sel.needsTarget === 'foeOrLeader' ? '対象の相手モンスターか相手リーダーを選んでください' : sel.needsTarget === 'any' ? '対象のモンスターを選んでください（自分・相手どちらでも）' : '対象の自分のモンスターを選んでください') + (sel.optional ? '（もう一度カードをタップすると対象なしで使用）' : '');
   else if (st.isMyTurn && st.phase === 'playing') hint = '緑の枠のフォロワーは攻撃できます。カードをタップで使用。';
   $('hintbar').textContent = hint;
@@ -823,12 +857,37 @@ function aiStep() {
   const affordable = (c) => LG_effCost(me, c) <= me.energy;
   if (lg.pendingChoice && lg.pendingChoice.pi !== 1) return; // プレイヤーの選択待ち（死亡時対象選択など）
   if (lg.pendingChoice && lg.pendingChoice.pi === 1) {
-    if (lg.pendingChoice.kind === 'dmgChoiceFoe') {
+    const pc = lg.pendingChoice;
+    if (pc.kind === 'block') {
+      // CPUのブロック判断：守護必須なら守護。そうでなければ、倒せる／相打ち以上で止められる場合にブロック
+      const atkF = foe.field.find(f => f.uid === pc.attackerUid);
+      const blockers = me.field.filter(f => f.hp > 0 && !f.tapped && !me.cards[f.defId].cantBlock);
+      let pick = null;
+      if (pc.mustBlock) pick = blockers.filter(f => me.cards[f.defId].ward)
+        .sort((a, b) => a.atk - b.atk)[0] || null;
+      else if (atkF) {
+        pick = blockers.filter(f => f.atk >= atkF.hp && atkF.atk < f.hp).sort((a, b) => a.atk - b.atk)[0]
+          || (atkF.atk >= 4 ? blockers.filter(f => f.atk >= atkF.hp).sort((a, b) => a.atk - b.atk)[0] : null)
+          || (me.hp <= atkF.atk ? blockers.sort((a, b) => b.hp - a.hp)[0] : null);
+      }
+      LG_resolveChoice(lg, 1, 0, pick ? [pick.uid] : []);
+    } else if (pc.kind === 'dmgChoiceFoe') {
       const t = foe.field.filter(f => f.hp > 0).reduce((a, b) => (!a || b.atk > a.atk ? b : a), null);
       LG_resolveChoice(lg, 1, 0, t ? [t.uid] : null);
+    } else if (pc.kind === 'targetFx') {
+      let pool = pc.side === 'own' ? me.field.filter(f => f.hp > 0)
+        : pc.side === 'any' ? [...me.field, ...foe.field].filter(f => f.hp > 0)
+        : foe.field.filter(f => f.hp > 0);
+      if (pc.atkAtMost != null) pool = pool.filter(f => f.atk <= pc.atkAtMost);
+      if (pc.excludeUid != null) pool = pool.filter(f => f.uid !== pc.excludeUid);
+      // 相手対象は攻撃力の高い順、自分の対象は体力の高い順に選ぶ
+      pool.sort((a, b) => pc.side === 'own' ? b.hp - a.hp : b.atk - a.atk);
+      const n = Math.min(pc.n || 1, pool.length);
+      LG_resolveChoice(lg, 1, 0, pool.slice(0, n).map(f => f.uid));
     } else LG_resolveChoice(lg, 1, 0, null);
     afterLocal();
-    return scheduleAi();
+    if (lg.phase === 'playing' && lg.turn === 1 && !(lg.pendingChoice && lg.pendingChoice.pi === 0)) return scheduleAi();
+    return;
   }
   // 1) フォロワーを出す（コスト高い順）
   let idx = -1, best = -1;
@@ -868,21 +927,27 @@ function aiStep() {
   }
   idx = me.hand.findIndex(c => c.defId === 'heal' && affordable(c));
   if (idx >= 0 && me.hp <= 10) { LG_playCard(lg, 1, idx, null); afterLocal(); return scheduleAi(); }
-  // 4) 攻撃（守護がいれば守護へ。いなければ有利な戦闘を優先し、残りはリーダーへ）
-  const attacker = lg.turnCount > 1 ? me.field.find(f => !f.sick && !f.attacked && f.atk > 0) : null;
+  // 4) 攻撃（タップ中の有利な相手を直接攻撃、それ以外はリーダーへ。ブロックは相手が選ぶ）
+  const attacker = lg.turnCount > 1 ? me.field.find(f => !f.sick && !f.attacked && !f.tapped && f.atk > 0) : null;
   if (attacker) {
-    const wards = foe.field.filter(f => foe.cards[f.defId].ward);
-    let target;
-    if (wards.length) target = { type: 'follower', uid: wards[0].uid };
-    else {
-      const free = foe.field.filter(t => attacker.atk >= t.hp && t.atk < attacker.hp).sort((a, b) => b.atk - a.atk)[0];
-      const trade = foe.field.filter(t => attacker.atk >= t.hp && t.atk >= 4).sort((a, b) => b.atk - a.atk)[0];
-      if (free) target = { type: 'follower', uid: free.uid };
-      else if (trade) target = { type: 'follower', uid: trade.uid };
-      else target = { type: 'leader' };
+    const atkDef = me.cards[attacker.defId];
+    const untappedWards = foe.field.filter(f => f.hp > 0 && !f.tapped && foe.cards[f.defId].ward && !foe.cards[f.defId].cantBlock);
+    let target = { type: 'leader' };
+    if (!atkDef.cantAttackFollower) {
+      const directable = foe.field.filter(t => t.hp > 0 && (t.tapped || atkDef.attackUntapped) &&
+        (!untappedWards.length || foe.cards[t.defId].ward || atkDef.unblockable || attacker.unblockable));
+      const free = directable.filter(t => attacker.atk >= t.hp && (t.tapped || t.atk < attacker.hp)).sort((a, b) => b.atk - a.atk)[0];
+      if (free && !(untappedWards.length && !foe.cards[free.defId].ward)) target = { type: 'follower', uid: free.uid };
+    }
+    if (atkDef.cantAttackLeader && target.type === 'leader') {
+      // リーダーを攻撃できないフォロワーは、直接攻撃できる相手がいなければ攻撃しない
+      const anyDirect = foe.field.find(t => t.hp > 0 && t.tapped);
+      if (!anyDirect) { LG_endTurn(lg, 1); afterLocal(); return; }
+      target = { type: 'follower', uid: anyDirect.uid };
     }
     LG_attack(lg, 1, attacker.uid, target);
     afterLocal();
+    if (lg.pendingChoice && lg.pendingChoice.pi === 0) return; // プレイヤーのブロック選択待ち
     return scheduleAi();
   }
   // 5) ターン終了
@@ -1366,7 +1431,9 @@ function deckProblems() {
 }
 function updateDeckSummary() {
   if (!editState) return;
-  $('deck-total').textContent = `デッキ合計 ${deckTotalCount()} / 30枚`;
+  const deckIds = deckFromCounts(editState.counts);
+  const colors = LG_deckColorCount(editState.cards, deckIds);
+  $('deck-total').textContent = `デッキ合計 ${deckTotalCount()} / 30枚（${colors}色・開始マナ${LG_startEnergyFor(editState.cards, deckIds)}）`;
   const secTotal = $('deck-sec-total');
   if (secTotal) secTotal.textContent = deckTotalCount();
   const probs = deckProblems();
@@ -1828,6 +1895,7 @@ window.__MBTEST__ = {
   },
   localPlay: (g, pi, handIndex, target) => LG_playCard(g, pi, handIndex, target || null),
   localAttack: (g, pi, uid, target) => LG_attack(g, pi, uid, target),
+  localResolveChoice: (g, pi, index, uids) => LG_resolveChoice(g, pi, index, uids),
   localView: (g, pi) => LG_viewFor(g, pi),
 };
 </script>

@@ -22,14 +22,14 @@
   const ashigaru = F('赤', '足軽', '🪖', 1, 1, 1, 'スピードアタッカー', { rush: true });
   const shuriken = S('赤', '手裏剣', '✴️', 1, '相手に1ダメージ（相手リーダーか相手モンスター1体を選ぶ）。', { dmgTargetOrLeader: [1, 1] });
   const ryugen = S('赤', '流言', '🗣️', 5, '相手のモンスターを2体タップする。さらにこのターン中、そのモンスターの攻撃-3。',
-    { tapRandomFoe: 2, buffRandomFoe: [-3, 0, 2] });
+    { tapDebuffChoiceFoe: 2 });
   const hino = S('赤', '火縄銃', '🔫', 4, '相手に3ダメージ。モンスターを対象にした場合、+2ダメージ。', { dmgTargetOrLeader: [3, 5] });
   const nomin = F('赤', '農民兵', '🧑‍🌾', 2, 2, 1, '出たターンに相手のアンタップされていないモンスターもアタックできる。自分のターンの戦闘時攻撃+1',
-    { rushVsFollower: true, onAttack: { buffSelfTemp: [1, 0] } });
+    { rushVsFollower: true, attackUntapped: true, onAttack: { buffSelfTemp: [1, 0] } });
   const shinkai = S('青', '心海', '🌊', 1, '1枚ドロー。', { draw: 1 });
   function ultraCDef() {
     return F('青', 'ウルトラＣ', '🌟', 7, 5, 7, '登場時　山札が偶数なら、相手モンスター3体を山札に戻す。攻撃時　山札が偶数なら、自分のモンスターに+2/+2をランダム3回。',
-      { fanfare: { ifDeckEven: { bounceRandomFoeToDeck: 3 } },
+      { fanfare: { ifDeckEven: { bounceChoiceFoeToDeck: 3 } },
         onAttack: { ifDeckEven: { buffRandomOwn: [2, 2, 3] } } });
   }
   function superCDef() {
@@ -73,7 +73,7 @@
       { onAllyAttack: { draw: 1 } }),
     nz_red_ryugen: ryugen,
     nz_red_dokugan: F('赤', '独眼竜', '🐲', 6, 3, 5, 'スピードアタッカー。戦闘時　このターン+2/+0。このモンスターが自分のターンに初めてタップしたときアンタップする。相手モンスターを攻撃できない。',
-      { rush: true, onAttack: { buffSelfTemp: [2, 0] }, doubleAttack: true, cantAttackFollower: true, unblockable: true }),
+      { rush: true, onAttack: { buffSelfTemp: [2, 0] }, doubleAttack: true, cantAttackFollower: true }),
     nz_red_sekigahara: S('赤', '天下分け目の関ケ原', '⚔️', 6, '自分のモンスターに付与：戦闘時 永続的に+2/+0／戦闘勝利時 体力を1回復する。',
       { grantAbilitiesAllOwn: { onAttack: { buffSelf: [2, 0] }, onCombatWin: { healSelf: 1 } } }),
     nz_red_togoku: F('赤', '東国無双', '🗡️', 6, 5, 3, '戦闘ではこのモンスターの体力は0にならない。',
@@ -81,7 +81,7 @@
     nz_red_hinomoto: F('赤', '日ノ本一の兵', '🏯', 7, 4, 5, '登場時　相手のモンスターに2ダメージをランダムに3回。',
       { fanfare: { dmgRandomFoe: [2, 3] } }),
     nz_red_hanzo: F('赤', '忍者・服部半蔵', '🌙', 7, 6, 5, 'スピードアタッカー。アンタップしているモンスターをアタックできる。各ターン終了時に手札に戻る。',
-      { rush: true, unblockable: true, returnEndTurn: true }),
+      { rush: true, attackUntapped: true, returnEndTurn: true }),
     nz_red_furinkazan: S('赤', '風林火山', '🌪️', 7, '二つ選ぶ：味方全体にスピードアタッカー／農民兵3体／相手に3ダメージ×3回ランダム／味方全体+1/+2（攻撃不可）。',
       { choose: { pick: 2, options: [
         { rushAllOwn: true },
@@ -154,14 +154,14 @@
       { onAttack: { summonDefs: [{ def: F('黄', 'レプリカント', '🤖', 3, 2, 2, '攻撃時　レプリカントを出す'), count: 1 }] } }),
     nz_yellow_cattleya: F('黄', 'カトレア', '🌸', 3, 2, 3, '登場時　自分のモンスターが三体以上なら相手一体を-2/0にする',
       { fanfare: { ifOwnCountAtLeast: { n: 3, fx: { debuffTarget: [-2, 0] } } } }),
-    nz_yellow_aruku: S('黄', '歩く', '🚶', 3, '二枚ドロー／一体に0/+1する', { choose: { pick: 1, options: [{ draw: 2 }, { buffTarget: [0, 1] }] } }),
+    nz_yellow_aruku: S('黄', '歩く', '🚶', 3, '二枚ドローし、自分のモンスター一体に0/+1する（両方発動。対象がいなければドローのみ）', { draw: 2, buffTarget: [0, 1], bothEffects: true }),
     nz_yellow_odorou: S('黄', '踊ろうぜ', '🕺', 4, '自分のモンスターを全て+1/+1する', { buffAllOwn: [1, 1] }),
     nz_yellow_haruhisagi: F('黄', '春ひさぎ', '🌱', 4, 1, 3, '登場時　2/2死亡時一枚ドローのトークンを出す',
       { fanfare: { summonDefs: [{ def: F('黄', '春のトークン', '🌿', 2, 2, 2, '死亡時　一枚ドロー', { lastwords: { draw: 1 } }), count: 1 }] } }),
     nz_yellow_kazehami: S('黄', '風を食む', '🍃', 4, '相手一体を0/-3にする', { debuffTarget: [0, -3] }),
     nz_yellow_matasaburo: F('黄', '又三郎', '🌬️', 5, 2, 2, '登場時　他の自分のモンスターを全てすぐ攻撃できるようにする',
       { fanfare: { readyOtherOwn: true } }),
-    nz_yellow_shayo: S('黄', '斜陽', '🌇', 5, '1枚ドロー／相手一体の体力を1にする', { choose: { pick: 1, options: [{ draw: 1 }, { setHpTarget: 1 }] } }),
+    nz_yellow_shayo: S('黄', '斜陽', '🌇', 5, '1枚ドローし、相手一体の体力を1にする（両方発動。対象がいなければドローのみ）', { draw: 1, setHpTarget: 1, bothEffects: true }),
     nz_yellow_bakudanma: F('黄', '爆弾魔', '💣', 6, 3, 3, '登場時　味方のモンスターを三体破壊したら、全ての相手モンスターを破壊する',
       { fanfare: { destroyOwnCountThenDestroyAllFoe: 3 } }),
     nz_yellow_amy: F('黄', 'エイミー', '🎤', 6, 3, 3, '登場時　他の自分の全てのモンスターに+2/+2する',
@@ -202,9 +202,9 @@
     nz_green_zoshoku: F('緑', '増殖する爪', '🦀', 2, 1, 1, '自分のターン終了時　増殖する爪を1体出す。',
       { onTurnEnd: { summonDefs: [{ def: F('緑', '増殖する爪', '🦀', 2, 1, 1, '自分のターン終了時　増殖する爪を1体出す。'), count: 1 }] } }),
     nz_green_tsurugi_yama: F('緑', '剣なる山', '⛰️', 7, 4, 6, '攻撃時/防御時　相手のモンスター1体を-2/-2する。',
-      { onAttack: { buffRandomFoe: [-2, -2, 1] }, onBlock: { buffRandomFoe: [-2, -2, 1] } }),
+      { onAttack: { debuffChoiceFoe: [-2, -2] }, onBlock: { debuffChoiceFoe: [-2, -2] } }),
     nz_green_tate_yari: F('緑', '盾なる槍', '🛡️', 10, 7, 7, '死亡時　相手のモンスター1体を破壊する。',
-      { ward: true, lastwords: { destroyRandomFoe: 1 } }),
+      { ward: true, lastwords: { destroyChoiceFoe: 1 } }),
     nz_green_himeta: F('緑', '秘めたる翼', '🪽', 3, 2, 1, '登場時/死亡時　カードを1枚引く。',
       { fanfare: { draw: 1 }, lastwords: { draw: 1 } }),
     nz_green_kyo_zugai: F('緑', '巨なる頭蓋', '💀', 7, 3, 5, '自分のターンに初めてタップした時アンタップする。出たターンにモンスターに攻撃できる。',
@@ -212,7 +212,7 @@
     nz_green_ata_nusumi: F('緑', '夥しき盗み', '🦝', 4, 3, 1, '登場時　自分の手札の枚数1枚につき+0/+1を得る。',
       { fanfare: { buffSelfByHand: [0, 1] } }),
     nz_green_kodai_daisho: S('緑', '古代の代償', '⚖️', 4, '自分のマナを1つ破壊し、手札を1枚選んで捨て、相手のモンスター2体までを破壊する。',
-      { loseMaxEnergy: 1, discardChoice: { min: 1, max: 1 }, destroyTarget: true, destroyRandomFoe: 1 }),
+      { loseMaxEnergy: 1, discardChoice: { min: 1, max: 1 }, destroyTarget: true, destroyChoiceFoe: 1 }),
     nz_green_inishie: FLD('緑', '古の楽園', '🌴', 6, 'マナが破壊された時、自分はデッキから1枚引く。', 'paradise'),
     nz_green_futomashiki: F('緑', '太ましき母', '🐘', 5, 2, 3, '登場時　マナを4回復する。',
       { fanfare: { gainEnergy: 4 } }),
@@ -221,7 +221,7 @@
     nz_black_otsukotsu: F('黒', '乙骨', '⚔️', 1, 2, 1, '死亡時　敵のモンスター1体にランダム体力-1',
       { lastwords: { buffRandomFoe: [0, -1, 1] } }),
     nz_black_crowley: F('黒', '共食いクロウリー', '🐦‍⬛', 2, 3, 2, '登場時　自分のモンスター1体に2ダメージ、相手のモンスター1体に2ダメージ',
-      { fanfare: { dmgTarget: 2, dmgRandomOwn: [2, 1] } }),
+      { fanfare: { dmgTarget: 2, dmgChoiceOwn: 2 } }),
     nz_black_staltula: F('黒', '骸骨蜘蛛スタルチュラ', '🕷️', 2, 1, 3, '死亡時　一枚ドロー',
       { lastwords: { draw: 1 } }),
     nz_black_yosei: yosei,
@@ -239,7 +239,8 @@
         ward: true, onBlock: { draw: 1, millFoe: 1 } }),
     nz_black_akuma_migite: S('黒', '悪魔の右手', '😈', 5, '相手モンスターを1体破壊', { destroyTarget: true }),
     nz_black_goma: F('黒', '甲殻寄生獣ゴーマ', '🦂', 6, 6, 4, '登場時・攻撃時・死亡時　「幼生ゴーマ」を1体場に出す。相手の攻撃をブロックできない。',
-      { fanfare: { summonDefs: [{ def: yosei, count: 1 }] },
+      { cantBlock: true,
+        fanfare: { summonDefs: [{ def: yosei, count: 1 }] },
         onAttack: { summonDefs: [{ def: yosei, count: 1 }] },
         lastwords: { summonDefs: [{ def: yosei, count: 1 }] } }),
     nz_black_badmode: S('黒', 'BADモード', '🌀', 6, '相手モンスターを全員タップする。このターン、場にあるすべてのモンスターの体力を1にする。相手プレイヤーの体力は減らない。',
@@ -248,7 +249,7 @@
     nz_black_fuin: F('黒', '封印されしもの', '⛓️', 7, 0, 10, '自分の山札が10枚以下なら攻撃+4、5枚以下ならさらに+5。自分のターンに初めてタップしたときアンタップする。',
       { atkByDeck: [[5, 9], [10, 4]], doubleAttack: true }),
     nz_black_girahim: F('黒', '族長ギラヒム', '🎩', 7, 5, 5, '攻撃時　相手のモンスターを1体破壊',
-      { onAttack: { destroyRandomFoe: 1 } }),
+      { onAttack: { destroyChoiceFoe: 1 } }),
     nz_black_shitto: S('黒', '嫉妬されるべき人生', '🖤', 6, 'この呪文は自分のモンスターを1体破壊しないと使えない。相手のモンスターを2体破壊',
       { sacrificeOwnDestroyFoe: 2 }),
     nz_black_bongobongo: F('黒', '暗黒幻影花ボンゴボンゴ', '🌸', 8, 2, 6, '登場時・攻撃時　相手の山札を4枚墓地へ。自分のターンに初めてタップした際にアンタップする',

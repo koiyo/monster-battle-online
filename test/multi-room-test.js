@@ -58,7 +58,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('各ルームで自分の名前だけが見えている（他ルームの名前が混ざらない）',
       rooms.every((r, i) => latestState(r.A).state.me.name === `ルーム${i}の先手` && latestState(r.A).state.foe.name === `ルーム${i}の後手`));
     check('どのルームでも相手の手札は見えない（枚数のみ）',
-      rooms.every(r => !('hand' in latestState(r.A).state.foe) && latestState(r.A).state.foe.handCount === 4));
+      rooms.every(r => !('hand' in latestState(r.A).state.foe) && (latestState(r.A).state.foe.handCount === 4 || latestState(r.A).state.foe.handCount === 5)));
 
     // 先攻はランダムなので、各ルームで「いま手番のクライアント」を動的に掴む
     const turnPair = (r) => {

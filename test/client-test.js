@@ -272,15 +272,16 @@ const PORT = 3469;
     await until(() => E.T.cur && E.T.cur.me, 8000, 'カスタムホストの入室');
     const codeE = E.doc.getElementById('wait-code').textContent;
     check('改修3：カスタム保存済みでルーム作成すると customDeck=true になる', E.T.cur.me.customDeck === true);
-    check('改修3：自分の手札が編集後カードになっている',
-      E.T.cur.me.hand.length === 4 && E.T.cur.me.hand.every(c => c.name.endsWith('改')),
-      E.T.cur.me.hand.map(c => c.name).join(','));
+    check('改修3：対戦開始前は手札を配らない', E.T.cur.me.hand.length === 0);
     const F = loadPage(PORT);
     F.doc.getElementById('oname').value = '標準使い';
     F.doc.getElementById('ocode').value = codeE;
     F.doc.getElementById('btn-join-room').click();
     await until(() => F.T.cur && F.T.cur.phase === 'playing', 8000, 'カスタム対戦の開始');
     check('改修3：標準側は customDeck=false のまま対戦できる', F.T.cur.me.customDeck === false);
+    check('改修3：自分の手札が編集後カードになっている',
+      E.T.cur.me.hand.length >= 4 && E.T.cur.me.hand.every(c => c.name.endsWith('改')),
+      E.T.cur.me.hand.map(c => c.name).join(','));
     check('改修3：カスタム対戦でも相手の手札は見えない（枚数のみ）',
       !('hand' in F.T.cur.foe) && F.T.cur.foe.handCount === E.T.cur.me.hand.length);
     check('改修3：自分の画面ではカスタムデッキ表示が出る',
@@ -507,7 +508,8 @@ const PORT = 3469;
         JSON.stringify(view.me.field[0].fxText));
       const golem = { uid: 777003, defId: 'golem', atk: 3, hp: 5, maxHp: 5, sick: false, attacked: false, granted: [] };
       g.players[1].field.push(golem);
-      const ra = P2.T.localAttack(g, 0, 777001, { type: 'follower', uid: 777003 });
+      const ra0 = P2.T.localAttack(g, 0, 777001, { type: 'leader' });
+      const ra = P2.T.localResolveChoice(g, 1, 0, [777003]); // ゴーレムでブロック
       check('付与（ローカル）：付与したフォロワーが倒れるとミニスライムが2体出る',
         !ra.error && me.field.filter(f => f.defId === 'slime_token').length === 2,
         me.field.map(f => f.defId).join(','));

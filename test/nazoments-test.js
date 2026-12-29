@@ -122,7 +122,7 @@ function putFollower(g, pi, defId, opts = {}) {
   // 攻撃時トリガー＋2回攻撃＋フォロワー攻撃不可（独眼竜）
   const g = setupGame(); const me = g.players[0], foe = g.players[1];
   const f = putFollower(g, 0, 'nz_red_dokugan');
-  const tf = putFollower(g, 1, 'nz_white_pawn');
+  const tf = putFollower(g, 1, 'nz_red_ashigaru'); tf.tapped = true;
   const r1 = game.attack(g, 0, f.uid, { type: 'follower', uid: tf.uid });
   check('独眼竜：フォロワーを攻撃できない', !!r1.error);
   const hpBefore = foe.hp;
@@ -138,7 +138,8 @@ function putFollower(g, pi, defId, opts = {}) {
   const g = setupGame(); const me = g.players[0];
   const atk = putFollower(g, 0, 'nz_red_ashigaru');
   const boris = putFollower(g, 1, 'nz_white_boris');
-  game.attack(g, 0, atk.uid, { type: 'follower', uid: boris.uid });
+  game.attack(g, 0, atk.uid, { type: 'leader' });
+  game.resolveChoice(g, 1, 0, [boris.uid]); // ボリスでブロック
   check('ボリス・スパスキー：防御時に攻撃者を破壊する', !me.field.includes(atk));
 }
 {
@@ -160,7 +161,9 @@ function putFollower(g, pi, defId, opts = {}) {
   const tf = putFollower(g, 1, 'nz_red_ashigaru');
   me.hand = [{ uid: uidSeq++, defId: 'nz_red_ryugen' }, { uid: uidSeq++, defId: 'nz_white_ori' }];
   game.playCard(g, 0, 0, null);
-  check('流言：相手フォロワーがタップされる', tf.tapped === true);
+  check('流言：対象選択待ちになる', g.pendingChoice && g.pendingChoice.kind === 'targetFx');
+  game.resolveChoice(g, 0, 0, [tf.uid]);
+  check('流言：選んだ相手フォロワーがタップされる', tf.tapped === true);
   game.playCard(g, 0, 0, null);
   game.endTurn(g, 0);
   check('タップされたフォロワーは自分のターン開始でアンタップする', tf.tapped === false && tf.attacked === false);
@@ -191,10 +194,9 @@ function putFollower(g, pi, defId, opts = {}) {
   // ターン終了時に手札に戻る（服部半蔵）＋守護無視
   const g = setupGame(); const me = g.players[0], foe = g.players[1];
   const f = putFollower(g, 0, 'nz_red_hanzo');
-  putFollower(g, 1, 'nz_white_pawn'); // 守護
-  const hpBefore = foe.hp;
-  const r = game.attack(g, 0, f.uid, { type: 'leader' });
-  check('服部半蔵：守護を無視してリーダーを攻撃できる', !r.error && foe.hp === hpBefore - 6);
+  const pawn = putFollower(g, 1, 'nz_white_pawn'); // 守護（アンタップ）
+  const r = game.attack(g, 0, f.uid, { type: 'follower', uid: pawn.uid });
+  check('服部半蔵：アンタップの守護を直接攻撃できる', !r.error && !foe.field.includes(pawn));
   game.endTurn(g, 0);
   check('服部半蔵：ターン終了時に手札に戻る', !me.field.includes(f) &&
     me.hand.some(c => c.defId === 'nz_red_hanzo'));
@@ -455,38 +457,140 @@ function putFollower(g, pi, defId, opts = {}) {
 }
 
 {
-  // 歩く：場に対象がいなくてもドロー側を選んで発動できる
+  // 歩く：2枚ドローと0/+1の両方が発動する（対象なしならドローのみ）
   const g = setupGame(); const me = g.players[0];
   me.energy = 20;
   me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_aruku' }];
   const handBefore = me.hand.length;
   const view = game.viewFor(g, 0).me.hand[0];
-  check('歩く：対象任意として届き、選択肢ごとの対象側が分かる',
-    view.targetOptional === true && JSON.stringify(view.choose.optionTargets) === '[null,"own"]');
-  const r = game.playCard(g, 0, 0, { choices: [0] });
-  check('歩く：対象なしで2枚ドローできる', !r.error && me.hand.length === handBefore - 1 + 2,
+  check('歩く：選択式ではなく対象任意で届く', view.targetOptional === true && view.choose === null);
+  const r = game.playCard(g, 0, 0, null);
+  check('歩く：対象なしで2枚ドローだけ発動する', !r.error && me.hand.length === handBefore - 1 + 2,
     r.error || `手札${me.hand.length}`);
-  // バフ側を選んだら対象は必須
-  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_aruku' }];
-  const rBad = game.playCard(g, 0, 0, { choices: [1] });
-  check('歩く：バフ側は対象なしでは発動できない', !!rBad.error);
   const own = putFollower(g, 0, 'nz_white_pawn');
   const hpBefore = own.hp;
-  const r2 = game.playCard(g, 0, 0, { choices: [1], side: 'own', uid: own.uid });
-  check('歩く：バフ側は対象を選んで0/+1できる', !r2.error && own.hp === hpBefore + 1);
+  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_aruku' }];
+  const hb2 = me.hand.length;
+  const r2 = game.playCard(g, 0, 0, { side: 'own', uid: own.uid });
+  check('歩く：対象を選ぶとドローと0/+1の両方が発動する',
+    !r2.error && own.hp === hpBefore + 1 && me.hand.length === hb2 - 1 + 2);
 }
 {
-  // 斜陽：相手モンスターがいなくてもドロー側を選んで発動できる
-  const g = setupGame(); const me = g.players[0];
+  // 斜陽：1枚ドローと体力1化の両方が発動する（対象なしならドローのみ）
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
   me.energy = 20;
   me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_shayo' }];
   const handBefore = me.hand.length;
-  const r = game.playCard(g, 0, 0, { choices: [0] });
-  check('斜陽：対象なしで1枚ドローできる', !r.error && me.hand.length === handBefore,
+  const r = game.playCard(g, 0, 0, null);
+  check('斜陽：対象なしで1枚ドローだけ発動する', !r.error && me.hand.length === handBefore,
     r.error || `手札${me.hand.length}`);
+  const tf = putFollower(g, 1, 'nz_white_queen');
   me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_shayo' }];
-  const rBad = game.playCard(g, 0, 0, { choices: [1] });
-  check('斜陽：体力1側は対象なしでは発動できない', !!rBad.error);
+  const hb2 = me.hand.length;
+  const r2 = game.playCard(g, 0, 0, { side: 'foe', uid: tf.uid });
+  check('斜陽：対象を選ぶとドローと体力1化の両方が発動する',
+    !r2.error && tf.hp === 1 && me.hand.length === hb2);
+}
+{
+  // 色混合の開始マナ：単色3・2色2・3色1・無色は数えない・全色は1色
+  const mk = (deckIds) => game.resolveLoadout({ cards: JSON.parse(JSON.stringify(nazo.CARDS)), deck: deckIds });
+  const byAttr = (a, n) => Object.entries(nazo.CARDS).filter(([, c]) => c.attr === a)
+    .slice(0, Math.ceil(n / 3)).flatMap(([id]) => [id, id, id]).slice(0, n);
+  const one = mk(byAttr('赤', 30));
+  check('色混合マナ：単色デッキは3スタート', game.startEnergyFor(one.cards, one.deckList) === 3);
+  const two = mk([...byAttr('赤', 15), ...byAttr('青', 15)]);
+  check('色混合マナ：2色デッキは2スタート', game.startEnergyFor(two.cards, two.deckList) === 2);
+  const three = mk([...byAttr('赤', 10), ...byAttr('青', 10), ...byAttr('白', 10)]);
+  check('色混合マナ：3色デッキは1スタート', game.startEnergyFor(three.cards, three.deckList) === 1);
+  const four = mk([...byAttr('赤', 8), ...byAttr('青', 8), ...byAttr('白', 7), ...byAttr('緑', 7)]);
+  check('色混合マナ：4色でも下限1', game.startEnergyFor(four.cards, four.deckList) === 1);
+  const g = game.newGame('A', two);
+  game.startGame(g, 'B', one, 0);
+  check('色混合マナ：先攻2色は初ターン2コス・後攻単色は自分の初ターン3コス',
+    g.players[0].maxEnergy === 2 && g.players[0].energy === 2);
+  game.endTurn(g, 0);
+  check('色混合マナ：後攻単色は3コススタート', g.players[1].maxEnergy === 3 && g.players[1].energy === 3);
+  check('後攻補償：先攻4枚・後攻5枚', g.players[0].hand.length === 4 && g.players[1].hand.length === 6);
+}
+{
+  // ブロック：任意ブロック／ブロックしない／タップ中はブロック不可／ブロックしたモンスターはタップ
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  const atk = putFollower(g, 0, 'nz_red_ashigaru'); // 1/1
+  const blocker = putFollower(g, 1, 'nz_red_ashigaru');
+  const hpBefore = foe.hp;
+  game.attack(g, 0, atk.uid, { type: 'leader' });
+  check('ブロック：リーダー攻撃で防御側の選択待ちになる',
+    g.pendingChoice && g.pendingChoice.kind === 'block' && g.pendingChoice.pi === 1);
+  const rAct = game.endTurn(g, 0);
+  check('ブロック：選択待ち中は他の行動ができない', !!rAct.error);
+  game.resolveChoice(g, 1, 0, [blocker.uid]);
+  check('ブロック：ブロックするとリーダーは無傷で戦闘になる',
+    foe.hp === hpBefore && !foe.field.includes(blocker) && !me.field.includes(atk));
+  const atk2 = putFollower(g, 0, 'nz_red_ashigaru');
+  const tappedBlocker = putFollower(g, 1, 'nz_red_ashigaru'); tappedBlocker.tapped = true;
+  game.attack(g, 0, atk2.uid, { type: 'leader' });
+  check('ブロック：タップ中しかいなければ選択なしでリーダーに通る',
+    !g.pendingChoice && foe.hp === hpBefore - 1);
+  const atk3 = putFollower(g, 0, 'nz_white_queen'); // 3/7
+  const blocker2 = putFollower(g, 1, 'nz_white_queen');
+  game.attack(g, 0, atk3.uid, { type: 'leader' });
+  game.resolveChoice(g, 1, 0, [blocker2.uid]);
+  check('ブロック：ブロックしたモンスターはタップする（白のクイーンは防御時アンタップ）',
+    blocker2.tapped === false && blocker2.hp === 3);
+}
+{
+  // 農民兵：アンタップ攻撃可。甲殻寄生獣ゴーマ：ブロック不可
+  const g = setupGame(); const foe = g.players[1];
+  const nomin = putFollower(g, 0, 'nz_red_nomin');
+  const tf = putFollower(g, 1, 'nz_red_ashigaru');
+  const r = game.attack(g, 0, nomin.uid, { type: 'follower', uid: tf.uid });
+  check('農民兵：アンタップのモンスターを直接攻撃できる', !r.error && !foe.field.includes(tf));
+  const g2 = setupGame();
+  const atk = putFollower(g2, 0, 'nz_red_ashigaru');
+  putFollower(g2, 1, 'nz_black_goma'); // ブロックできない
+  const hpBefore = g2.players[1].hp;
+  game.attack(g2, 0, atk.uid, { type: 'leader' });
+  check('甲殻寄生獣ゴーマ：ブロックできないのでリーダーに通る',
+    !g2.pendingChoice && g2.players[1].hp === hpBefore - 1);
+}
+{
+  // 対象選択できるトリガー効果（剣なる山・盾なる槍・族長ギラヒム・共食いクロウリー）
+  const g = setupGame(); const me = g.players[0], foe = g.players[1];
+  me.energy = 20;
+  const tsurugi = putFollower(g, 0, 'nz_green_tsurugi_yama');
+  const tf1 = putFollower(g, 1, 'nz_white_queen');
+  const tf2 = putFollower(g, 1, 'nz_red_ashigaru');
+  game.attack(g, 0, tsurugi.uid, { type: 'leader' });
+  game.resolveChoice(g, 0, 0, [tf1.uid]); // 攻撃時：選んだ相手を-2/-2
+  check('剣なる山：攻撃時に選んだ相手モンスターを-2/-2できる', tf1.hp === 5 && tf2.hp === 1);
+  game.resolveChoice(g, 1, 0, [tf1.uid]); // 守護のtf1でブロック（戦闘後も残る）
+  const tate = putFollower(g, 0, 'nz_green_tate_yari');
+  tate.hp = 0; game._internal.resolveDeaths(g);
+  check('盾なる槍：死亡時に対象選択待ちになる', g.pendingChoice && g.pendingChoice.kind === 'targetFx');
+  game.resolveChoice(g, 0, 0, [tf1.uid]);
+  check('盾なる槍：選んだ相手モンスターを破壊できる', !foe.field.includes(tf1) && foe.field.includes(tf2));
+  const gira = putFollower(g, 0, 'nz_black_girahim');
+  game.attack(g, 0, gira.uid, { type: 'leader' });
+  game.resolveChoice(g, 0, 0, [tf2.uid]);
+  check('族長ギラヒム：攻撃時に選んだ相手モンスターを破壊できる', !foe.field.includes(tf2));
+  game.resolveChoice(g, 1, 0, []);
+  const own = putFollower(g, 0, 'nz_white_queen');
+  const tf3 = putFollower(g, 1, 'nz_white_queen');
+  me.hand = [{ uid: uidSeq++, defId: 'nz_black_crowley' }];
+  game.playCard(g, 0, 0, { side: 'foe', uid: tf3.uid });
+  check('共食いクロウリー：自分のモンスターへの2ダメージも対象を選べる',
+    g.pendingChoice && g.pendingChoice.kind === 'targetFx' && tf3.hp === 5);
+  game.resolveChoice(g, 0, 0, [own.uid]);
+  check('共食いクロウリー：選んだ自分のモンスターに2ダメージ', own.hp === 5);
+}
+{
+  // マナ上限20：ブースト・回復でも20を超えない
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20; me.maxEnergy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_green_kodai_tairyoku' }];
+  game.playCard(g, 0, 0, null);
+  check('マナ上限20：ブーストしても最大20・現在20を超えない',
+    me.maxEnergy === 20 && me.energy <= 20);
 }
 
 {

@@ -35,14 +35,24 @@ function place(g, pi, defId, opts = {}) {
   return f;
 }
 
+// リーダーへ攻撃宣言し、防御側が blocker でブロックする（戦闘成立させる）
+function attackBlocked(g, pi, attackerUid, blockerUid) {
+  const r = game.attack(g, pi, attackerUid, { type: 'leader' });
+  if (r.error) return r;
+  if (g.pendingChoice && g.pendingChoice.kind === 'block') {
+    return game.resolveChoice(g, 1 - pi, 0, blockerUid ? [blockerUid] : []);
+  }
+  return r;
+}
+
 function unitTests() {
   console.log('--- 単体テスト（ルール・効果） ---');
   // 初期状態
   {
     const g = freshGame();
     check('初期HPは両者20', g.players[0].hp === 20 && g.players[1].hp === 20);
-    check('初期手札は両者4枚', g.players[0].hand.length === 4 && g.players[1].hand.length === 4);
-    check('山札は両者26枚（30-4）', g.players[0].deck.length === 26 && g.players[1].deck.length === 26);
+    check('初期手札は先攻4枚・後攻5枚', g.players[0].hand.length === 4 && g.players[1].hand.length === 5);
+    check('山札は先攻26枚・後攻25枚', g.players[0].deck.length === 26 && g.players[1].deck.length === 25);
     check('先手の初ターンは3コススタート（エネルギー3/最大3）', g.players[0].energy === 3 && g.players[0].maxEnergy === 3);
     check('先手はA（turn=0）でフェーズはplaying', g.turn === 0 && g.phase === 'playing');
   }
@@ -62,7 +72,7 @@ function unitTests() {
     const [A, B] = g.players;
     game.endTurn(g, 0); // Bの1ターン目
     check('後手の初ターンも3コススタート', B.maxEnergy === 3 && B.energy === 3);
-    check('後手はターン開始時に1ドロー（手札4→5）', B.hand.length === 5, `手札${B.hand.length}`);
+    check('後手はターン開始時に1ドロー（手札5→6）', B.hand.length === 6, `手札${B.hand.length}`);
     game.endTurn(g, 1); // Aの2ターン目
     check('2ターン目で最大エネルギーが4に増える', A.maxEnergy === 4 && A.energy === 4);
     check('先手も2ターン目からはドローする（手札4→5）', A.hand.length === 5);
@@ -97,8 +107,10 @@ function unitTests() {
     const [A, B] = g.players;
     const wolf = place(g, 0, 'wolf');       // 3/2
     const knight = place(g, 1, 'knight');   // 2/3
-    const r = game.attack(g, 0, wolf.uid, { type: 'follower', uid: knight.uid });
-    check('戦闘が成立する', !r.error, r.error || '');
+    const rUntapped = game.attack(g, 0, wolf.uid, { type: 'follower', uid: knight.uid });
+    check('アンタップのモンスターは直接攻撃できない', !!rUntapped.error, rUntapped.error || '');
+    const r = attackBlocked(g, 0, wolf.uid, knight.uid);
+    check('戦闘が成立する（リーダー攻撃をブロック）', !r.error, r.error || '');
     check('相打ち：両者とも破壊されて場から消える', A.field.length === 0 && B.field.length === 0,
       `A場${A.field.length}/B場${B.field.length}`);
     check('破壊されたフォロワーは捨て札（墓地）へ', A.discard.some(c => c.defId === 'wolf') && B.discard.some(c => c.defId === 'knight'));
@@ -109,7 +121,7 @@ function unitTests() {
     const [A, B] = g.players;
     const golem = place(g, 0, 'golem'); // 3/5
     const wolf = place(g, 1, 'wolf');   // 3/2
-    game.attack(g, 0, golem.uid, { type: 'follower', uid: wolf.uid });
+    attackBlocked(g, 0, golem.uid, wolf.uid);
     check('戦闘後も生き残ったフォロワーは場に残る（ゴーレム体力5→2）',
       A.field.length === 1 && A.field[0].hp === 2, `体力${A.field[0] && A.field[0].hp}`);
     check('倒されたフォロワーは消える', B.field.length === 0);
@@ -133,12 +145,17 @@ function unitTests() {
     const wolfA = place(g, 0, 'wolf');
     const knight = place(g, 1, 'knight'); // 守護
     const wolfB = place(g, 1, 'wolf');
-    const r1 = game.attack(g, 0, wolfA.uid, { type: 'leader' });
-    check('守護がいる間はリーダーを攻撃できない', !!r1.error && B.hp === 20, r1.error || '');
     const r2 = game.attack(g, 0, wolfA.uid, { type: 'follower', uid: wolfB.uid });
-    check('守護がいる間は他のフォロワーも攻撃できない', !!r2.error && wolfB.hp === 2, r2.error || '');
-    const r3 = game.attack(g, 0, wolfA.uid, { type: 'follower', uid: knight.uid });
-    check('守護のフォロワーは攻撃できる', !r3.error, r3.error || '');
+    check('守護がいる間は他のフォロワーを直接攻撃できない', !!r2.error && wolfB.hp === 2, r2.error || '');
+    const r1 = game.attack(g, 0, wolfA.uid, { type: 'leader' });
+    check('守護がいる間もリーダーへ攻撃宣言はできる（守護ブロック必須）',
+      !r1.error && g.pendingChoice && g.pendingChoice.kind === 'block' && g.pendingChoice.mustBlock === true, r1.error || '');
+    const rNo = game.resolveChoice(g, 1, 0, []);
+    check('守護がいる間はブロックしない選択はできない', !!rNo.error, rNo.error || '');
+    const rWrong = game.resolveChoice(g, 1, 0, [wolfB.uid]);
+    check('守護がいる間は守護以外でブロックできない', !!rWrong.error, rWrong.error || '');
+    const r3 = game.resolveChoice(g, 1, 0, [knight.uid]);
+    check('守護でブロックすると戦闘になる（リーダーは無傷）', !r3.error && B.hp === 20, r3.error || '');
   }
   // ファンファーレ
   {
@@ -167,7 +184,7 @@ function unitTests() {
     const [A, B] = g.players;
     const skel = place(g, 0, 'skeleton'); // LW: 相手リーダーに1
     const wolf = place(g, 1, 'wolf');
-    game.attack(g, 0, skel.uid, { type: 'follower', uid: wolf.uid }); // Aのターンにスケルトンがオオカミを攻撃して相打ち
+    attackBlocked(g, 0, skel.uid, wolf.uid); // スケルトンの攻撃をオオカミがブロックして相打ち
     check('スケルトンのラストワード：相手リーダーに1ダメージ（20→19）', B.hp === 19, `B HP${B.hp}`);
   }
   {
@@ -176,7 +193,7 @@ function unitTests() {
     const treant = place(g, 0, 'treant', { hp: 3 }); // LW: ミニスライムを出す（ゴーレムの反撃3で倒れるよう体力を3に）
     const golem = place(g, 1, 'golem');
     // ゴーレムではなくトレント側から攻撃して反撃で倒れる
-    game.attack(g, 0, treant.uid, { type: 'follower', uid: golem.uid });
+    attackBlocked(g, 0, treant.uid, golem.uid);
     check('トレントのラストワード：ミニスライムが場に出る',
       A.field.some(f => f.defId === 'slime_token'), A.field.map(f => f.defId).join(','));
     check('生まれたミニスライムは召喚酔い状態', (A.field.find(f => f.defId === 'slime_token') || {}).sick === true);
@@ -186,7 +203,7 @@ function unitTests() {
     const [A, B] = g.players;
     const phoenix = place(g, 1, 'phoenix'); // Bのフェニックス LW: Aに2
     const wolf = place(g, 0, 'wolf');
-    game.attack(g, 0, wolf.uid, { type: 'follower', uid: phoenix.uid });
+    attackBlocked(g, 0, wolf.uid, phoenix.uid);
     check('フェニックスのラストワード：相手（A）リーダーに2ダメージ（20→18）', A.hp === 18, `A HP${A.hp}`);
   }
   // 場の上限5体
@@ -245,8 +262,8 @@ function unitTests() {
     A.deck = []; A.discard = [{ uid: 1, defId: 'slime' }];
     const hpBefore = A.hp;
     const drawn = game._internal.drawCards(g, A, 1, false);
-    check('効果ドロー：山札が空なら捨て札を再シャッフルせず不発（ダメージなし）',
-      drawn === 0 && A.hp === hpBefore && A.discard.length === 1);
+    check('効果ドロー：山札が空ならLO負け',
+      drawn === 0 && A.hp === 0 && A.lo === true && A.discard.length === 1);
   }
   // LO（ターン開始時に引けなければ負け）
   {
@@ -284,7 +301,7 @@ function unitTests() {
     A.hp = 1; B.hp = 1;
     const skelA = place(g, 0, 'skeleton');
     const skelB = place(g, 1, 'skeleton');
-    game.attack(g, 0, skelA.uid, { type: 'follower', uid: skelB.uid });
+    attackBlocked(g, 0, skelA.uid, skelB.uid);
     check('両者同時HP0なら手番プレイヤーの勝ち', g.phase === 'over' && g.winner === 0,
       `winner=${g.winner} A HP${A.hp} B HP${B.hp}`);
   }
@@ -497,10 +514,10 @@ function unitTests() {
       if (gg.turn !== gg.firstPlayer) okAll = false;
       if (gg.players[gg.firstPlayer].energy !== 3) okAll = false;
       if (gg.players[1 - gg.firstPlayer].maxEnergy !== 0) okAll = false;
-      if (gg.players[0].hand.length !== 4 || gg.players[1].hand.length !== 4) okAll = false;
+      if (gg.players[gg.firstPlayer].hand.length !== 4 || gg.players[1 - gg.firstPlayer].hand.length !== 5) okAll = false;
     }
     check('ランダム先攻：100回中、先攻が両席とも現れる', seen0 > 0 && seen1 > 0, `席0:${seen0}回 席1:${seen1}回`);
-    check('ランダム先攻：常に turn=firstPlayer・先攻だけ3コス・両者手札4枚', okAll);
+    check('ランダム先攻：常に turn=firstPlayer・先攻だけ3コス・先攻4枚/後攻5枚', okAll);
   }
   // 複数効果：サニタイズで複数キーが保持される
   {
@@ -684,7 +701,7 @@ function unitTests() {
     const [A] = g.players;
     const treant = place(g, 0, 'treant', { hp: 3 });
     const golem = place(g, 1, 'golem');
-    game.attack(g, 0, treant.uid, { type: 'follower', uid: golem.uid }); // 反撃3でトレントが倒れる
+    attackBlocked(g, 0, treant.uid, golem.uid); // 反撃3でトレントが倒れる
     check('召喚数値：summon 3 のラストワードでミニスライムが3体出る',
       A.field.filter(f => f.defId === 'slime_token').length === 3,
       A.field.map(f => f.defId).join(','));
@@ -693,7 +710,7 @@ function unitTests() {
     const [A2] = g2.players;
     const treant2 = place(g2, 0, 'treant', { hp: 3 });
     const golem2 = place(g2, 1, 'golem');
-    game.attack(g2, 0, treant2.uid, { type: 'follower', uid: golem2.uid });
+    attackBlocked(g2, 0, treant2.uid, golem2.uid);
     check('召喚数値：標準トレントはミニスライム1体だけ出る',
       A2.field.filter(f => f.defId === 'slime_token').length === 1);
     // 場の上限を超える分は出ない
@@ -703,7 +720,7 @@ function unitTests() {
     for (let i = 0; i < 4; i++) place(g3, 0, 'slime');
     const treant3 = place(g3, 0, 'treant', { hp: 3 });
     const golem3 = place(g3, 1, 'golem');
-    game.attack(g3, 0, treant3.uid, { type: 'follower', uid: golem3.uid });
+    attackBlocked(g3, 0, treant3.uid, golem3.uid);
     check('召喚数値：場が5体上限なら空きの分だけ出る（4体＋1体）',
       A3.field.length === 5 && A3.field.filter(f => f.defId === 'slime_token').length === 1,
       `場${A3.field.length}`);
@@ -774,7 +791,7 @@ function unitTests() {
     check('付与：同じフォロワーに重ねて付与できる', (wolf.granted || []).length === 2);
     const golem = place(g, 1, 'golem'); // 3/5
     setHand(A, ['slime']);
-    game.attack(g, 0, wolf.uid, { type: 'follower', uid: golem.uid }); // 反撃3でオオカミが倒れる
+    attackBlocked(g, 0, wolf.uid, golem.uid); // 反撃3でオオカミが倒れる
     check('付与：破壊されると付与ラストワードが発動する（ドロー×2で手札1→3）',
       A.hand.length === 3, `手札${A.hand.length}`);
     check('付与：発動後はフォロワーごと場から消える', !A.field.some(f => f.uid === wolf.uid));
@@ -788,7 +805,7 @@ function unitTests() {
     setHand(A2, ['gslime']);
     game.playCard(g2, 0, 0, { side: 'own', uid: slime.uid });
     const golem2 = place(g2, 1, 'golem');
-    game.attack(g2, 0, slime.uid, { type: 'follower', uid: golem2.uid }); // 反撃3でスライムが倒れる
+    attackBlocked(g2, 0, slime.uid, golem2.uid); // 反撃3でスライムが倒れる
     check('付与：付与した「ミニスライムを2体出す」が破壊時に発動する',
       A2.field.filter(f => f.defId === 'slime_token').length === 2,
       A2.field.map(f => f.defId).join(','));
@@ -827,7 +844,7 @@ function unitTests() {
     check('付与：ファンファーレで存在しない対象を指定するとエラーで出せない',
       !!rG3.error && A4.hand.length === 1 && A4.field.length === 3);
     const golem4 = place(g4, 1, 'golem');
-    game.attack(g4, 0, wolf4.uid, { type: 'follower', uid: golem4.uid }); // オオカミが倒れる
+    attackBlocked(g4, 0, wolf4.uid, golem4.uid); // オオカミが倒れる
     check('付与：ファンファーレで付けたラストワードも破壊時に発動（B 20→18）', B4.hp === 18, `B HP${B4.hp}`);
   }
 }
@@ -859,6 +876,20 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // 貪欲な自動プレイ（1手だけ進める）。進めたら true。
 function greedyAct(c, s) {
+  if (s.pendingChoice) {
+    const pc = s.pendingChoice;
+    if (pc.kind === 'block') {
+      const ward = s.me.field.find(f => f.ward && !f.tapped && !f.cantBlock);
+      c.send({ type: 'choice', index: 0, uids: pc.mustBlock && ward ? [ward.uid] : [] });
+    } else if (pc.kind === 'targetFx' || pc.kind === 'dmgChoiceFoe') {
+      const pool = pc.side === 'own' ? s.me.field : pc.side === 'any' ? [...s.me.field, ...s.foe.field] : s.foe.field;
+      const filtered = pool.filter(f => (pc.atkAtMost == null || f.atk <= pc.atkAtMost) && f.uid !== pc.excludeUid);
+      c.send({ type: 'choice', index: 0, uids: filtered.slice(0, Math.min(pc.n || 1, filtered.length)).map(f => f.uid) });
+    } else if (pc.kind === 'returnToDeck' || pc.kind === 'discardFromHand') {
+      c.send({ type: 'choice', index: 0, uids: s.me.hand.slice(0, pc.n || 1).map(x => x.uid) });
+    } else c.send({ type: 'choice', index: 0, uids: null });
+    return true;
+  }
   let i = s.me.hand.findIndex(x => x.type === 'follower' && x.cost <= s.me.energy && s.me.field.length < 5);
   if (i >= 0) { c.send({ type: 'play', handIndex: i }); return true; }
   i = s.me.hand.findIndex(x => x.needsTarget === 'foe' && x.cost <= s.me.energy);
@@ -875,9 +906,7 @@ function greedyAct(c, s) {
   if (i >= 0) { c.send({ type: 'play', handIndex: i }); return true; }
   const atk = s.me.field.find(f => f.canAttack);
   if (atk) {
-    const wards = s.foe.field.filter(f => f.ward);
-    if (wards.length) c.send({ type: 'attack', attackerUid: atk.uid, target: { type: 'follower', uid: wards[0].uid } });
-    else c.send({ type: 'attack', attackerUid: atk.uid, target: { type: 'leader' } });
+    c.send({ type: 'attack', attackerUid: atk.uid, target: { type: 'leader' } });
     return true;
   }
   c.send({ type: 'end' });
@@ -905,8 +934,9 @@ async function integrationTests() {
     check('両者揃って対戦開始', latestState(A).state.phase === 'playing');
     const stA0 = latestState(A).state;
     const first0 = stA0.isMyTurn ? stA0.me : stA0.foe;
-    check('初期状態：両者HP20・手札4枚・先手は3コススタート',
-      stA0.me.hp === 20 && stA0.foe.hp === 20 && stA0.me.hand.length === 4 && first0.energy === 3);
+    check('初期状態：両者HP20・先攻4枚/後攻5枚・先手は3コススタート',
+      stA0.me.hp === 20 && stA0.foe.hp === 20 &&
+      stA0.me.hand.length === (stA0.isMyTurn ? 4 : 5) && first0.energy === 3);
     const stB0 = latestState(B).state;
     check('先攻・後攻ランダム：両クライアントで firstPlayer が一致し、手番と一致する',
       (stA0.firstPlayer === 0 || stA0.firstPlayer === 1) &&
@@ -940,7 +970,8 @@ async function integrationTests() {
         if (!sA || sA.phase !== 'playing') break;
         if (sA.me.field.length || sA.foe.field.length) followerSeen = true;
         if (sA.me.hp < 20 || sA.foe.hp < 20) leaderDamaged = true;
-        const cur = sA.isMyTurn ? { c: A, s: sA } : { c: B, s: sB };
+        const cur = sA.pendingChoice ? { c: A, s: sA } : sB.pendingChoice ? { c: B, s: sB }
+          : sA.isMyTurn ? { c: A, s: sA } : { c: B, s: sB };
         greedyAct(cur.c, cur.s);
         steps++;
         await sleep(70);
@@ -1002,7 +1033,7 @@ async function integrationTests() {
         const sE = latestState(E).state, sF = latestState(F).state;
         if (sE && sE.phase === 'over') { over = sE; break; }
         if (!sE || sE.phase !== 'playing') { await sleep(100); continue; }
-        const cur = sE.isMyTurn ? { c: E, s: sE } : { c: F, s: sF };
+        const cur = sE.pendingChoice ? { c: E, s: sE } : sF.pendingChoice ? { c: F, s: sF } : sE.isMyTurn ? { c: E, s: sE } : { c: F, s: sF };
         greedyAct(cur.c, cur.s);
         actions++;
         await sleep(50);
@@ -1043,8 +1074,7 @@ async function integrationTests() {
       check('カスタム持ち込みでルーム作成できた', !!jI.code);
       check('ホストの状態に customDeck=true が返る', jI.state.me.customDeck === true);
       check('ホストの初期手札は編集後カード（名前が「改」で終わる）',
-        jI.state.me.hand.length === 4 && jI.state.me.hand.every(c => c.name.endsWith('改')),
-        jI.state.me.hand.map(c => c.name).join(','));
+        jI.state.me.hand.length === 0, '対戦開始前に配らない'); // 開始後は下で確認
       const J = client(); await J.open;
       J.send({ type: 'join', code: jI.code, name: '標準使い' });
       const jJ = await J.waitFor(m => m.type === 'joined');
@@ -1052,7 +1082,12 @@ async function integrationTests() {
       check('標準側の手札は標準カード名のまま', jJ.state.me.hand.every(c => !c.name.endsWith('改')));
       const jFoe = jJ.state.foe;
       check('カスタム対戦でも相手の手札は見えない（枚数のみ）',
-        !('hand' in jFoe) && jFoe.handCount === 4 && !JSON.stringify(jFoe).includes('"hand"'));
+        !('hand' in jFoe) && (jFoe.handCount === 4 || jFoe.handCount === 5) && !JSON.stringify(jFoe).includes('"hand"'));
+      await I.waitFor(m => m.type === 'state' && m.state.phase === 'playing');
+      const hostHand = latestState(I).state.me.hand;
+      check('ホストの開始時手札は編集後カードだけ',
+        hostHand.length >= 4 && hostHand.every(c => c.name.endsWith('改')),
+        hostHand.map(c => c.name).join(','));
       check('相手の名前はカスタム使いとして見える', jFoe.name === 'カスタム使い');
       I.ws.close(); J.ws.close();
     }
@@ -1087,15 +1122,19 @@ async function integrationTests() {
       M.send({ type: 'create', name: '作成者', loadout: { cards: customCards, deck: customDeck } });
       const jM = await M.waitFor(m => m.type === 'joined');
       check('自作カード入りデッキでルーム作成できた（customDeck=true）', jM.state.me.customDeck === true);
-      check('ホストの手札は自作セットのカードだけ（改名カードか自作カード）',
-        jM.state.me.hand.length === 4 && jM.state.me.hand.every(c => c.name.endsWith('改') || c.name === 'シン・モンスター'),
-        jM.state.me.hand.map(c => c.name).join(','));
+      check('ホストの手札は開始時に配られる',
+        jM.state.me.hand.length === 0);
       const N = client(); await N.open;
       N.send({ type: 'join', code: jM.code, name: '相手' });
       const jN = await N.waitFor(m => m.type === 'joined');
       check('自作カード入りでも対戦が開始する', jN.state.phase === 'playing');
       check('自作カード入りでも相手の手札は見えない（枚数のみ）',
-        !('hand' in jN.state.foe) && jN.state.foe.handCount === 4);
+        !('hand' in jN.state.foe) && (jN.state.foe.handCount === 4 || jN.state.foe.handCount === 5));
+      await M.waitFor(m => m.type === 'state' && m.state.phase === 'playing');
+      const hostHand2 = latestState(M).state.me.hand;
+      check('ホストの手札は自作セットのカードだけ（改名カードか自作カード）',
+        hostHand2.length >= 4 && hostHand2.every(c => c.name.endsWith('改') || c.name === 'シン・モンスター'),
+        hostHand2.map(c => c.name).join(','));
       M.ws.close(); N.ws.close();
     }
 
@@ -1111,13 +1150,14 @@ async function integrationTests() {
       const jO = await O.waitFor(m => m.type === 'joined');
       check('付与：付与カード入りの持ち込みがオンラインで採用される（customDeck=true）',
         jO.state.me.customDeck === true);
-      check('付与：手札の付与スペルが対象（own）・対象任意で届く',
-        jO.state.me.hand.length === 4 && jO.state.me.hand.every(c => c.needsTarget === 'own' && c.targetOptional === true),
-        JSON.stringify(jO.state.me.hand[0] || {}));
       const P = client(); await P.open;
       P.send({ type: 'join', code: jO.code, name: 'ゲスト' });
       await P.waitFor(m => m.type === 'joined');
       await O.waitFor(m => m.type === 'state' && m.state.phase === 'playing');
+      const oHand = latestState(O).state.me.hand;
+      check('付与：手札の付与スペルが対象（own）・対象任意で届く',
+        oHand.length >= 4 && oHand.every(c => c.needsTarget === 'own' && c.targetOptional === true),
+        JSON.stringify(oHand[0] || {}));
       let sO = latestState(O).state;
       if (!sO.isMyTurn) {
         P.send({ type: 'end' });
