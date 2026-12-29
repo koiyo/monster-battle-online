@@ -660,6 +660,22 @@ const PORT = 3469;
         (() => { const lo = N.T.resolveLoadoutL(N.T.loadSavedRaw());
           return lo.custom === true && lo.cards['nz_red_dokugan'].attr === '赤' &&
             lo.cards['nz_red_dokugan'].doubleAttack === true; })());
+      // 全144枚：編集画面で保存しても効果が消えない（needsTargetは導出値なので除外）
+      {
+        const canon = (o) => {
+          if (Array.isArray(o)) return '[' + o.map(canon).join(',') + ']';
+          if (o && typeof o === 'object') return '{' + Object.keys(o).sort()
+            .filter(k => k !== 'needsTarget')
+            .map(k => JSON.stringify(k) + ':' + canon(o[k])).join(',') + '}';
+          return JSON.stringify(o);
+        };
+        const saved = N.T.loadSavedRaw().cards;
+        const orig = N.T.nazoCards();
+        const normalized = N.T.sanitizeCardSetL(JSON.parse(JSON.stringify(orig)));
+        const lost = Object.keys(orig).filter(id => canon(saved[id]) !== canon(normalized[id]));
+        check('謎メンツ：全144枚が編集保存で効果を失わない', lost.length === 0,
+          lost.map(id => orig[id].name).join(','));
+      }
       // CPU戦で使える（ローカルエンジン＝game.js共通）
       const g = N.T.localNewGame(N.T.loadSavedRaw());
       check('謎メンツ：CPU戦の手札が謎メンツカードになる',

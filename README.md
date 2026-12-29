@@ -108,6 +108,8 @@ monster-battle-online/
 │  ├─ test.js       … 自動テスト（単体：ルール/効果、統合：2クライアント対戦フロー）
 │  ├─ multi-room-test.js … 複数ルーム同時進行テスト（3ルーム＝6台）
 │  ├─ client-test.js … クライアント画面テスト（DOMスタブ＋実サーバー接続）
+│  ├─ nazoments-audit-test.js … 謎メンツ144枚 全カード効果監査
+│  ├─ nazoments-audit-results.md … 監査結果表（自動生成）
 │  └─ TEST_RESULTS.md … テスト結果の記録
 ├─ package.json
 └─ README.md
@@ -139,7 +141,8 @@ npm run test:multi # 複数ルーム同時進行（9件）
 npm run test:online # オンライン対人の選択フロー（ブロック／対象・手札選択、24件）
 npm run test:client # クライアント画面テスト
 npm run test:shared # みんなのカード共有プール（20件）
-npm run test:nazo  # 謎メンツプリセット
+npm run test:nazo  # 謎メンツプリセット＋全144枚効果監査
+npm run test:audit # 謎メンツ144枚を全て実際に発動させる監査（結果表 test/nazoments-audit-results.md）
 ```
 
 ## Render 無料枠へのデプロイ手順（ここから先はユーザーの作業）

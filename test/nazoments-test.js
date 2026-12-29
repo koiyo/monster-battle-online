@@ -73,7 +73,7 @@ function putFollower(g, pi, defId, opts = {}) {
     const g = setupGame();
     const me = g.players[0], foe = g.players[1];
     me.energy = 20; me.maxEnergy = 20;
-    me.hand = [{ uid: uidSeq++, defId: id }];
+    me.hand = [{ uid: uidSeq++, defId: id }, { uid: uidSeq++, defId: 'nz_red_ashigaru' }]; // 捨てる手札の確保
     putFollower(g, 0, 'nz_white_pawn');
     putFollower(g, 1, 'nz_white_pawn');
     putFollower(g, 1, 'nz_red_ashigaru');
@@ -260,6 +260,9 @@ function putFollower(g, pi, defId, opts = {}) {
   const tf = putFollower(g, 1, 'nz_white_queen');
   me.hand = [{ uid: uidSeq++, defId: 'nz_pink_ubaiguma' }];
   game.playCard(g, 0, 0, null);
+  // 戻す自分の2体→奪う相手1体、の順に選ぶ
+  game.resolveChoice(g, 0, 0, me.field.filter(f => me.cards[f.defId].name !== 'ウバイグマ').map(f => f.uid));
+  game.resolveChoice(g, 0, 0, [tf.uid]);
   check('ウバイグマ：相手モンスターのコントロールを奪う',
     me.field.includes(tf) && !foe.field.includes(tf));
   check('ウバイグマ：自分の他の2体は手札に戻る', me.hand.length === 2);
@@ -271,6 +274,7 @@ function putFollower(g, pi, defId, opts = {}) {
   putFollower(g, 0, 'nz_blue_nodharma'); // 青
   me.hand = [{ uid: uidSeq++, defId: 'nz_pink_vrabbit' }];
   game.playCard(g, 0, 0, null);
+  game.resolveChoice(g, 0, 0, [me.field.find(f => me.cards[f.defId].attr === '青').uid]);
   const rabbit = me.field.find(f => me.cards[f.defId].name === 'ヴァーチュアル・ラビット');
   check('ヴァーチュアル：青を戻すとブロックされない', !!rabbit && rabbit.unblockable === true);
 }

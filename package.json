@@ -16,7 +16,8 @@
     "test:online": "node test/online-choice-test.js",
     "test:client": "node test/client-test.js",
     "test:shared": "node test/shared-test.js",
-    "test:nazo": "node test/nazoments-test.js"
+    "test:nazo": "node test/nazoments-test.js && node test/nazoments-audit-test.js",
+    "test:audit": "node test/nazoments-audit-test.js"
   },
   "version": "1.0.0"
 }

@@ -546,6 +546,8 @@ function maybeShowPendingChoice(st) {
     let pool = pc.side === 'own' ? st.me.field.slice()
       : pc.side === 'any' ? [...st.me.field, ...st.foe.field] : st.foe.field.slice();
     if (pc.atkAtMost != null) pool = pool.filter(f => f.atk <= pc.atkAtMost);
+    if (pc.costAtMost != null) pool = pool.filter(f => f.cost <= pc.costAtMost);
+    if (pc.excludeCantBounce) pool = pool.filter(f => !f.cantBounce);
     if (pc.excludeUid != null) pool = pool.filter(f => f.uid !== pc.excludeUid);
     const labels = pool.map(f => `${f.icon} ${f.name}（⚔${f.atk} ❤${f.hp}）`);
     const max = Math.min(pc.n || 1, pool.length);
@@ -558,7 +560,7 @@ function maybeShowPendingChoice(st) {
       labels, { min: 1, max: 1 }, (idxs) => doChoice(0, [st.foe.field[idxs[0]].uid]), false);
   } else if (st.pendingChoice.kind === 'tenshi') {
     showChoiceModal('天使の選択（1つ選ぶ）',
-      ['自分の山札を2枚墓地へ送る', '自分のモンスター1体を破壊し、相手モンスターにランダム+2/+2を2回'],
+      ['自分の山札を2枚墓地へ送る', '自分のモンスター1体を破壊する', '相手モンスターにランダム+2/+2を2回'],
       { min: 1, max: 1 }, (idxs) => doChoice(idxs[0], null), false);
   } else if (st.pendingChoice.kind === 'returnToDeck' || st.pendingChoice.kind === 'discardFromHand') {
     const n = Math.min(st.pendingChoice.n, st.me.hand.length);
@@ -918,12 +920,15 @@ function aiStep() {
         : pc.side === 'any' ? [...me.field, ...foe.field].filter(f => f.hp > 0)
         : foe.field.filter(f => f.hp > 0);
       if (pc.atkAtMost != null) pool = pool.filter(f => f.atk <= pc.atkAtMost);
+      if (pc.costAtMost != null) pool = pool.filter(f => (me.cards[f.defId] || foe.cards[f.defId]).cost <= pc.costAtMost);
+      if (pc.fx && pc.fx.bounceHand) pool = pool.filter(f => !(me.cards[f.defId] || foe.cards[f.defId]).cantBounce);
       if (pc.excludeUid != null) pool = pool.filter(f => f.uid !== pc.excludeUid);
       // 相手対象は攻撃力の高い順、自分の対象は体力の高い順に選ぶ
       // （自分のモンスターを破壊する選択だけは弱い順）
       pool.sort((a, b) => (pc.side === 'own' && pc.fx && pc.fx.destroy) ? a.atk - b.atk
         : pc.side === 'own' ? b.hp - a.hp : b.atk - a.atk);
-      const n = Math.min(pc.n || 1, pool.length);
+      let n = Math.min(pc.n || 1, pool.length);
+      if (pc.fx && pc.fx.exactOrZero != null && pool.length < pc.fx.exactOrZero) n = 0;
       LG_resolveChoice(lg, 1, 0, pool.slice(0, n).map(f => f.uid));
     } else if (pc.kind === 'returnToDeck' || pc.kind === 'discardFromHand') {
       const n = Math.min(pc.n || 1, me.hand.length);

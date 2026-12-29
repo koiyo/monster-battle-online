@@ -50,9 +50,41 @@
       { lastwords: { discardChoice: { min: 1, max: 1 } } }),
     { attr: '全' });
   const pawn = F('白', '白のポーン', '♟️', 1, 1, 2, 'このモンスターがブロックする時、そのターン中+1/+1する',
-    { ward: true, onBlock: { buffSelf: [1, 1] } });
+    { ward: true, onBlock: { buffSelfTemp: [1, 1] } });
   const rook = F('白', '白のルーク', '🏰', 2, 2, 2, 'このモンスターがブロックする時、カードを1枚引く',
     { ward: true, onBlock: { draw: 1 } });
+  // 生成されるコピーにも同じ効果を持たせる（入れ子はサニタイズ深さ制限まで）
+  function replicantDef(depth) {
+    depth = depth || 0;
+    const inner = depth < 4 ? replicantDef(depth + 1)
+      : F('黄', 'レプリカント', '🤖', 3, 2, 2, '攻撃時　レプリカントを出す');
+    return F('黄', 'レプリカント', '🤖', 3, 2, 2, '攻撃時　レプリカントを出す',
+      { onAttack: { summonDefs: [{ def: inner, count: 1 }] } });
+  }
+  function zoshokuDef(depth) {
+    depth = depth || 0;
+    const inner = depth < 4 ? zoshokuDef(depth + 1)
+      : F('緑', '増殖する爪', '🦀', 2, 1, 1, '自分のターン終了時　増殖する爪を1体出す。');
+    return F('緑', '増殖する爪', '🦀', 2, 1, 1, '自分のターン終了時　増殖する爪を1体出す。',
+      { onTurnEnd: { summonDefs: [{ def: inner, count: 1 }] } });
+  }
+  function thousandDef(depth) {
+    depth = depth || 0;
+    const inner = depth < 1 ? thousandDef(depth + 1)
+      : F('青', 'サウザンドリーブス', '🍃', 10, 6, 6, '登場時　山札が偶数なら、このモンスター+4/+4。攻撃時　山札が偶数なら、山札から「サウザンドリーブス」を場に出す。その後、山札に1枚加える。',
+          { fanfare: { ifDeckEven: { buffSelf: [4, 4] } } });
+    return F('青', 'サウザンドリーブス', '🍃', 10, 6, 6, '登場時　山札が偶数なら、このモンスター+4/+4。攻撃時　山札が偶数なら、山札から「サウザンドリーブス」を場に出す。その後、山札に1枚加える。',
+      { fanfare: { ifDeckEven: { buffSelf: [4, 4] } },
+        onAttack: { ifDeckEven: { search: { cost: 10, name: 'サウザンドリーブス', to: 'field', count: 1 },
+          addToDeck: [{ def: inner, count: 1 }] } } });
+  }
+  function suberuDef(depth) {
+    depth = depth || 0;
+    const inner = depth < 3 ? suberuDef(depth + 1)
+      : F('桃', 'スベルルイジン', '🦎', 10, 5, 5, '登場時　自分の手札を全て捨てる。自分の場をスベルルイジンで埋める。');
+    return F('桃', 'スベルルイジン', '🦎', 10, 5, 5, '登場時　自分の手札を全て捨てる。自分の場をスベルルイジンで埋める。',
+      { fanfare: { discardAllHand: true, summonDefs: [{ def: inner, count: 4 }] } });
+  }
 
   const CARDS = {
     // ===== 赤（攻撃）20枚 =====
@@ -73,9 +105,9 @@
       { onAllyAttack: { draw: 1 } }),
     nz_red_ryugen: ryugen,
     nz_red_dokugan: F('赤', '独眼竜', '🐲', 6, 3, 5, 'スピードアタッカー。戦闘時　このターン+2/+0。このモンスターが自分のターンに初めてタップしたときアンタップする。相手モンスターを攻撃できない。',
-      { rush: true, onAttack: { buffSelfTemp: [2, 0] }, doubleAttack: true, cantAttackFollower: true }),
+      { rush: true, onCombat: { buffSelfTemp: [2, 0] }, doubleAttack: true, cantAttackFollower: true }),
     nz_red_sekigahara: S('赤', '天下分け目の関ケ原', '⚔️', 6, '自分のモンスターに付与：戦闘時 永続的に+2/+0／戦闘勝利時 体力を1回復する。',
-      { grantAbilitiesAllOwn: { onAttack: { buffSelf: [2, 0] }, onCombatWin: { healSelf: 1 } } }),
+      { grantAbilitiesAllOwn: { onCombat: { buffSelf: [2, 0] }, onCombatWin: { healSelf: 1 } } }),
     nz_red_togoku: F('赤', '東国無双', '🗡️', 6, 5, 3, '戦闘ではこのモンスターの体力は0にならない。',
       { combatImmune: true }),
     nz_red_hinomoto: F('赤', '日ノ本一の兵', '🏯', 7, 4, 5, '登場時　相手のモンスターに2ダメージをランダムに3回。',
@@ -95,7 +127,7 @@
       { onCombatWin: { healSelf: 2, readySelf: true } }),
     nz_red_dairokuten: F('赤', '第六天魔王', '👹', 11, 9, 6, '登場時　「火縄銃」を3枚手札に加える。戦闘時　このターン+3/+0し、戦闘相手を-0/-3。戦闘勝利時　体力3回復。',
       { fanfare: { addToHand: [{ def: hino, count: 3 }] },
-        onAttack: { buffSelfTemp: [3, 0], debuffCombatTarget: [0, -3] },
+        onCombat: { buffSelfTemp: [3, 0], debuffCombatTarget: [0, -3] },
         onCombatWin: { healSelf: 3 } }),
 
     // ===== 青（山札）23枚 =====
@@ -136,9 +168,7 @@
     nz_blue_seishun: FLD('青', '青春狂騒曲', '🎷', 9, '自分のターン開始時に自分の手札の枚数以下の攻撃力を持つ相手モンスターを山札に戻す。', 'seishun'),
     nz_blue_umiyurei: S('青', '海の幽霊', '👻', 8, 'カードを5枚ドロー。山札が奇数なら、手札の枚数以下のコストの相手モンスターを1体山札に戻してもよい。',
       { draw: 5, bounceTargetMaxCostByHand: true, bounceOnlyIfDeckOdd: true }),
-    nz_blue_thousand: F('青', 'サウザンドリーブス', '🍃', 10, 6, 6, '登場時　山札が偶数なら+4/+4。攻撃時　山札が偶数なら山札から「サウザンドリーブス」を場に出し、山札に1枚加える。',
-      { fanfare: { ifDeckEven: { buffSelf: [4, 4] } },
-        onAttack: { ifDeckEven: { search: { cost: 10, name: 'サウザンドリーブス', to: 'field', count: 1 }, addToDeck: [{ def: F('青', 'サウザンドリーブス', '🍃', 10, 6, 6, '登場時　山札が偶数なら、このモンスター+4/+4。攻撃時　山札が偶数なら、山札から「サウザンドリーブス」を場に出す。その後、山札に1枚加える。'), count: 1 }] } } }),
+    nz_blue_thousand: thousandDef(0),
     nz_blue_normalc: normalC,
     nz_blue_superc: superC,
     nz_blue_ultrac: ultraC,
@@ -150,8 +180,7 @@
     nz_yellow_nautilus: F('黄', 'ノーチラス', '🐚', 2, 1, 2, '登場時　昼鳶を出す',
       { fanfare: { summonDefs: [{ def: hirutobi, count: 1 }] } }),
     nz_yellow_tsuki: S('黄', '月に吠える', '🌕', 2, '味方モンスター一体を+2/0する', { buffTarget: [2, 0] }),
-    nz_yellow_replicant: F('黄', 'レプリカント', '🤖', 3, 2, 2, '攻撃時　レプリカントを出す',
-      { onAttack: { summonDefs: [{ def: F('黄', 'レプリカント', '🤖', 3, 2, 2, '攻撃時　レプリカントを出す'), count: 1 }] } }),
+    nz_yellow_replicant: replicantDef(0),
     nz_yellow_cattleya: F('黄', 'カトレア', '🌸', 3, 2, 3, '登場時　自分のモンスターが三体以上なら相手一体を-2/0にする',
       { fanfare: { ifOwnCountAtLeast: { n: 3, fx: { debuffTarget: [-2, 0] } } } }),
     nz_yellow_aruku: S('黄', '歩く', '🚶', 3, '二枚ドローし、自分のモンスター一体に0/+1する（両方発動。対象がいなければドローのみ）', { draw: 2, buffTarget: [0, 1], bothEffects: true }),
@@ -199,8 +228,7 @@
     nz_green_kodai_kyusoku: S('緑', '古代の休息', '🛌', 9, '使用済みのマナを2つ得る。自分のリーダーを3回復する。',
       { gainMaxEnergy: 2, healLeader: 3 }),
     nz_green_nagaki: F('緑', '長き首魁', '🦕', 8, 7, 8, '（バニラ）', {}),
-    nz_green_zoshoku: F('緑', '増殖する爪', '🦀', 2, 1, 1, '自分のターン終了時　増殖する爪を1体出す。',
-      { onTurnEnd: { summonDefs: [{ def: F('緑', '増殖する爪', '🦀', 2, 1, 1, '自分のターン終了時　増殖する爪を1体出す。'), count: 1 }] } }),
+    nz_green_zoshoku: zoshokuDef(0),
     nz_green_tsurugi_yama: F('緑', '剣なる山', '⛰️', 7, 4, 6, '攻撃時/防御時　相手のモンスター1体を-2/-2する。',
       { onAttack: { debuffChoiceFoe: [-2, -2] }, onBlock: { debuffChoiceFoe: [-2, -2] } }),
     nz_green_tate_yari: F('緑', '盾なる槍', '🛡️', 10, 7, 7, '死亡時　相手のモンスター1体を破壊する。',
@@ -229,7 +257,7 @@
       { onAttack: { millSelf: 2 } }),
     nz_black_negai: S('黒', '誰かの願いが叶うころ', '🌠', 3, '相手が1枚ドロー、自分3ドロー', { drawFoe: 1, draw: 3 }),
     nz_black_likelike: F('黒', 'ライクライク', '🪱', 4, 0, 6, '防御時　戦闘相手を永続的に攻撃-3、体力-1。死亡時　相手のモンスター2体にランダム攻撃+2',
-      { ward: true, onBlock: { debuffAttacker: [-3, -1] }, lastwords: { buffRandomFoe: [2, 0, 2] } }),
+      { ward: true, onBlock: { debuffAttacker: [-3, -1] }, lastwords: { buffRandomFoe: [2, 0, 2, 1] } }),
     nz_black_wolfos: F('黒', '戦士狼ウルフォス', '🐺', 4, 3, 4, '登場時　2枚ドロー。死亡時　自分の山札4枚墓地へ',
       { fanfare: { draw: 2 }, lastwords: { millSelf: 4 } }),
     nz_black_kibun: S('黒', 'きぶんじゃないの', '🎲', 4, '自分相手問わずにモンスターにランダムに2ダメージを3回',
@@ -266,12 +294,12 @@
     nz_pink_vrabbit: F('桃', 'ヴァーチュアル・ラビット', '🐰', 3, 3, 1, '登場時　自分の他のモンスター1体を手札に戻し、「攻撃時：永続的に+1/+0」を得る。青または黒なら「ブロックされない」も得る。',
       { fanfare: { gainUnblockableIfBounceColor: { colors: ['青', '黒'] } } }),
     nz_pink_aoiguma: F('桃', 'アオイグマ', '🧸', 2, 1, 2, '登場時　青/黒の1コスト1/1「場を離れた時:カードを1枚引く」トークンを1体出す',
-      { fanfare: { summonDefs: [{ def: F('青', 'アオイグマのトークン', '🐾', 1, 1, 1, '場を離れた時:カードを1枚引く', { lastwords: { draw: 1 } }), count: 1 }] } }),
+      { fanfare: { summonDefs: [{ def: F('青', 'アオイグマのトークン', '🐾', 1, 1, 1, '場を離れた時:カードを1枚引く', { lastwords: { draw: 1 }, drawOnLeave: true }), count: 1 }] } }),
     nz_pink_waraiguma: F('桃', 'ワライグマ', '😆', 3, 2, 1, '登場時　相手のモンスター1体に2ダメージを与える。これで破壊した場合、デッキから1枚引く。',
       { fanfare: { dmgTarget: 2, drawIfTargetDestroyed: true } }),
     nz_pink_shinkairuka: shinkairuka,
     nz_pink_shihai: F('桃', 'シハイスルジンルイ', '🧑', 8, 5, 5, '手札に戻せない。登場時　自分のモンスターをすべて手札に戻す。戻した色1つにつき効果を得る（+1/+1、ブロックされない、リーダーに2ダメージ、スピードアタッカー）。',
-      { fanfare: { bounceAllOwnColorTiers: true } }),
+      { cantBounce: true, fanfare: { bounceAllOwnColorTiers: true } }),
     nz_pink_fujinzaru: F('桃', 'フウジンザル', '🐒', 5, 2, 2, '登場時　自分の他のモンスター1体を手札に戻し、相手のモンスター1体を1/1にする。赤か緑ならそのモンスターとバトルする。',
       { fanfare: { bounceOwnBattleIfColor: { colors: ['赤', '緑'] } } }),
     nz_pink_gebita: F('桃', 'ゲビタハイエナ', '🦴', 5, 2, 2, '登場時・死亡時　2/2/2の黄/緑のトークンを出す。',
@@ -279,9 +307,7 @@
         lastwords: { summonDefs: [{ def: F('黄', 'ゲビタのトークン', '🐕', 2, 2, 2, ''), count: 1 }] } }),
     nz_pink_tonzura: F('桃', 'トンズラブタ', '🐷', 4, 3, 4, '死亡時　自分のモンスターを1体手札に戻し、相手のモンスター1体を破壊する。白か黄なら相手1体をタップする。',
       { lastwords: { tonzura: true } }),
-    nz_pink_suberurui: F('桃', 'スベルルイジン', '🦎', 10, 5, 5, '登場時　自分の手札を全て捨てる。自分の場をスベルルイジンで埋める。',
-      { fanfare: { discardAllHand: true,
-          summonDefs: [{ def: F('桃', 'スベルルイジン', '🦎', 10, 5, 5, ''), count: 4 }] } }),
+    nz_pink_suberurui: suberuDef(0),
     nz_pink_iwokaru: F('桃', 'イヲカルキツネ', '🦊', 4, 1, 1, '登場時　3/3/2で赤/黄、「攻撃時、このターン中+1/+1する」トークンを1体出す',
       { fanfare: { summonDefs: [{ def: F('赤', 'イヲカルのトークン', '🦊', 2, 3, 3, '攻撃時、このモンスターをこのターン中+1/+1する',
           { onAttack: { buffSelfTemp: [1, 1] } }), count: 1 }] } }),
@@ -311,7 +337,7 @@
     nz_white_bishop: F('白', '白のビショップ', '♝', 3, 1, 5, 'ターン終了時自身の場の白のモンスターを1回復する',
       { ward: true, onTurnEnd: { healWhiteOwn: 1 } }),
     nz_white_queen: F('白', '白のクイーン', '♛', 6, 4, 7, '各ターン初めてブロックする時アンタップする。',
-      { ward: true, onBlock: { readySelf: true } }),
+      { ward: true, onBlock: { readySelfOncePerTurn: true } }),
     nz_white_king: F('白', '白のキング', '♚', 5, 5, 5, 'このモンスターが場に出たとき、自身の場のモンスターを+0/+3する',
       { fanfare: { buffAllOwn: [0, 3] } }),
     nz_white_enpassant: S('白', 'アンパッサン', '♟️', 2, '次の自分のターンの初めに自身のランダムなモンスター1体に+0/+2',
