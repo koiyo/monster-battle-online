@@ -998,9 +998,12 @@ function resolveFx(g, pi, fx, ctx) {
   const foe = g.players[1 - pi];
   const parts = [];
   const nameOf = (p, f) => (p.cards[f.defId] ? p.cards[f.defId].name : f.defId);
+  // 山札の偶数／奇数条件は効果解決の開始時点で判定するが、条件付き効果の発動は
+  // 本体効果の後に回す。テキスト順（例：ニワカ雨ニモ負ケズ「ランダムダメージ。
+  // 山札が奇数なら全体回復」）で回復がダメージより先に解決されると、
+  // 満タンのモンスターは回復できずダメージだけ残ってしまうため。
+  const deckParity = me.deck.length % 2;
   // ===== 条件・選択・色参照などの構造化効果 =====
-  if (fx.ifDeckEven && me.deck.length % 2 === 0) parts.push(...resolveFx(g, pi, fx.ifDeckEven, ctx));
-  if (fx.ifDeckOdd && me.deck.length % 2 === 1) parts.push(...resolveFx(g, pi, fx.ifDeckOdd, ctx));
   if (fx.ifOwnCountAtLeast && aliveField(me).length >= fx.ifOwnCountAtLeast.n) {
     const inner = { ...fx.ifOwnCountAtLeast.fx };
     delete inner.debuffTarget; delete inner.dmgTargetOrLeader; delete inner.dmgTarget;
@@ -1342,17 +1345,26 @@ function resolveFx(g, pi, fx, ctx) {
       for (const f of foe.field) f.hp -= fx.dmgAllFoe;
       if (foe.field.length) parts.push(`相手モンスター全体に ${fx.dmgAllFoe} ダメージ`);
     } else {
-      for (const f of foe.field) f.hp = Math.min(f.maxHp, f.hp - fx.dmgAllFoe);
-      if (foe.field.length) parts.push(`相手モンスター全体を ${-fx.dmgAllFoe} 回復`);
+      // マイナスは相手全体回復。倒れたモンスターは蘇らせない。
+      const targets = aliveField(foe);
+      for (const f of targets) f.hp = Math.min(f.maxHp, f.hp - fx.dmgAllFoe);
+      if (targets.length) parts.push(`相手モンスター全体を ${-fx.dmgAllFoe} 回復`);
     }
   }
   if (fx.healAllOwn) {
-    for (const f of me.field) f.hp = Math.min(f.maxHp, f.hp + fx.healAllOwn);
-    if (me.field.length) parts.push(`自分のモンスター全体を ${fx.healAllOwn} 回復`);
+    // 回復は生きているモンスターだけ（ダメージで倒れたモンスターを回復で蘇らせない）。
+    // 最大体力を超えない。マイナスは全体ダメージとして扱う。
+    const targets = aliveField(me);
+    for (const f of targets) f.hp = Math.min(f.maxHp, f.hp + fx.healAllOwn);
+    if (targets.length) parts.push(fx.healAllOwn > 0
+      ? `自分のモンスター全体を ${fx.healAllOwn} 回復`
+      : `自分のモンスター全体に ${-fx.healAllOwn} ダメージ`);
   }
-  if (fx.healSelf && ctx.sourceF) {
+  if (fx.healSelf && ctx.sourceF && ctx.sourceF.hp > 0) {
     ctx.sourceF.hp = Math.min(ctx.sourceF.maxHp, ctx.sourceF.hp + fx.healSelf);
-    parts.push(`${nameOf(me, ctx.sourceF)} を ${fx.healSelf} 回復`);
+    parts.push(fx.healSelf > 0
+      ? `${nameOf(me, ctx.sourceF)} を ${fx.healSelf} 回復`
+      : `${nameOf(me, ctx.sourceF)} に ${-fx.healSelf} ダメージ`);
   }
   const randDmg = (poolFn, spec, label) => {
     if (!spec) return;
@@ -1584,6 +1596,9 @@ function resolveFx(g, pi, fx, ctx) {
       if (n) parts.push(`手札を ${n} 枚捨てた`);
     }
   }
+  // 山札偶数／奇数の条件付き効果は本体効果の後に発動（判定は開始時点の枚数）。
+  if (fx.ifDeckEven && deckParity === 0) parts.push(...resolveFx(g, pi, fx.ifDeckEven, ctx));
+  if (fx.ifDeckOdd && deckParity === 1) parts.push(...resolveFx(g, pi, fx.ifDeckOdd, ctx));
   return parts;
 }
 

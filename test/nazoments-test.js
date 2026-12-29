@@ -858,5 +858,48 @@ function putFollower(g, pi, defId, opts = {}) {
   }
 }
 
+// --- 回復系：ニワカ雨ニモ負ケズの全体回復（ダメージの後に回復する） ---
+{
+  const runNiwaka = (odd) => {
+    const g = setupGame(); const me = g.players[0];
+    me.energy = 20; me.maxEnergy = 20;
+    while ((me.deck.length % 2 === 1) !== odd) me.deck.pop();
+    const a = putFollower(g, 0, 'nz_white_queen', { hp: 20, maxHp: 20 });
+    const b = putFollower(g, 0, 'nz_white_king', { hp: 20, maxHp: 20 });
+    me.hand = [{ uid: uidSeq++, defId: 'nz_blue_niwaka' }];
+    const orig = Math.random;
+    Math.random = () => 0; // ランダムダメージは全て先頭の自分のモンスターへ
+    try { game.playCard(g, 0, 0, null); } finally { Math.random = orig; }
+    return { a, b, g };
+  };
+  const oddR = runNiwaka(true);
+  check('ニワカ雨ニモ負ケズ：山札奇数ならダメージ後に自分のモンスター全体を4回復（20→8→12、満タンは上限止まり）',
+    oddR.a.hp === 12 && oddR.b.hp === 20, `a=${oddR.a.hp} b=${oddR.b.hp}`);
+  const evenR = runNiwaka(false);
+  check('ニワカ雨ニモ負ケズ：山札偶数なら回復しない（20→8）',
+    evenR.a.hp === 8 && evenR.b.hp === 20, `a=${evenR.a.hp} b=${evenR.b.hp}`);
+  // 作成カードの回復系がサニタイズで消えない（全体・単体・リーダー・付与・選択・条件内）
+  const healSpell = game.sanitizeCard({ type: 'spell', name: '全体回復', cost: 3,
+    fx: { healAllOwn: 4, healWhiteOwn: 2, healLeader: 3 } }, 'custom_heal_spell');
+  check('作成カード：スペルの全体回復・白回復・リーダー回復が保持される',
+    !!healSpell && healSpell.fx.healAllOwn === 4 && healSpell.fx.healWhiteOwn === 2 &&
+    healSpell.fx.healLeader === 3);
+  const healFollower = game.sanitizeCard({ type: 'follower', name: '回復者', cost: 3, atk: 2, hp: 5,
+    fanfare: { healSelf: 2, healAllOwn: 1 }, lastwords: { healLeader: 2 } }, 'custom_healer');
+  check('作成カード：登場時の自己回復・全体回復と死亡時のリーダー回復が保持される',
+    !!healFollower && healFollower.fanfare.healSelf === 2 &&
+    healFollower.fanfare.healAllOwn === 1 && healFollower.lastwords.healLeader === 2);
+  const grantHeal = game.sanitizeCard({ type: 'spell', name: '回復付与', cost: 2,
+    fx: { grantLastwords: { healAllOwn: 3 } } }, 'custom_grant_heal');
+  check('作成カード：付与ラストワード内の全体回復が保持される',
+    !!grantHeal && grantHeal.fx.grantLastwords.healAllOwn === 3);
+  const chooseHeal = game.sanitizeCard({ type: 'spell', name: '選択回復', cost: 4,
+    fx: { choose: { pick: 1, options: [{ healAllOwn: 4 }, { draw: 1 }] },
+      ifDeckOdd: { healAllOwn: 4 } } }, 'custom_choose_heal');
+  check('作成カード：選択肢・山札奇数条件の中の全体回復が保持される',
+    !!chooseHeal && chooseHeal.fx.choose.options[0].healAllOwn === 4 &&
+    chooseHeal.fx.ifDeckOdd.healAllOwn === 4);
+}
+
 console.log(`\n結果: ${passes}件合格 / ${failures}件失敗`);
 process.exit(failures ? 1 : 0);

@@ -1087,6 +1087,8 @@ const FX_KIND_FOLLOWER = [
   ['none', 'なし'], ['dmgLeader', '相手リーダーにダメージ'], ['healLeader', '自分リーダーを回復'],
   ['draw', 'カードを引く'], ['dmgAllFoe', '相手モンスター全体にダメージ'], ['summon', 'ミニスライムを出す（数値＝出る数）'],
   ['destroyChoiceFoe', '相手モンスターを選んで破壊（数値＝体数）'],
+  ['healAllOwn', '自分のモンスター全体を回復'], ['healSelf', 'このモンスターを回復'],
+  ['healWhiteOwn', '白のモンスターを回復'],
 ];
 // ファンファーレでは「付与」も選べる（ラストワードの中では対象を選べないので付けられない）
 const FX_KIND_FANFARE = [
@@ -1102,6 +1104,7 @@ const FX_KIND_SPELL = [
   ['buffTarget', '対象の自分のモンスターを強化（攻／体）'], ['destroyChoiceFoe', '相手モンスターを選んで破壊（数値＝体数）'],
   ['dmgLeader', '相手リーダーにダメージ'],
   ['healLeader', '自分リーダーを回復'], ['draw', 'カードを引く'], ['dmgAllFoe', '相手モンスター全体にダメージ'],
+  ['healAllOwn', '自分のモンスター全体を回復'], ['healWhiteOwn', '白のモンスターを回復'],
   ['grantLastwords', '付与：自分のモンスターにラストワードを追加'],
 ];
 // 付与するラストワードの中身（効果1つ分）の選択肢
@@ -1109,10 +1112,12 @@ const GRANT_INNER_KINDS = [
   ['dmgLeader', '相手リーダーにダメージ'], ['healLeader', '自分リーダーを回復'],
   ['draw', 'カードを引く'], ['dmgAllFoe', '相手モンスター全体にダメージ'], ['summon', 'ミニスライムを出す（数値＝出る数）'],
   ['destroyChoiceFoe', '相手モンスターを選んで破壊（数値＝体数）'],
+  ['healAllOwn', '自分のモンスター全体を回復'], ['healSelf', 'このモンスターを回復'],
+  ['healWhiteOwn', '白のモンスターを回復'],
 ];
 // 効果は複数付けられる：UIでは「効果の行（種類＋数値）」のリストとして編集する。
 const MAX_FX_ROWS = 4; // 1つの効果スロット（ファンファーレ等）に付けられる効果の上限
-const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'dmgTargetOrLeader', 'destroyTarget', 'destroyChoiceFoe', 'buffTarget', 'grantLastwords'];
+const FX_ROW_ORDER = ['dmgLeader', 'healLeader', 'draw', 'dmgAllFoe', 'summon', 'dmgTarget', 'dmgTargetOrLeader', 'destroyTarget', 'destroyChoiceFoe', 'buffTarget', 'grantLastwords', 'healAllOwn', 'healSelf', 'healWhiteOwn'];
 function fxToRows(fx) {
   if (!fx) return [];
   const rows = [];

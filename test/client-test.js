@@ -516,6 +516,41 @@ const PORT = 3469;
         JSON.stringify(E2.T.loadSavedRaw().cards.heal.fx));
     }
 
+    // --- 回復効果：全体回復・自己回復・付与内回復が編集画面で選べて保存で消えない ---
+    {
+      const H2 = loadPage(PORT);
+      H2.T.openEditor();
+      check('回復効果：スペルに「自分のモンスター全体を回復」を追加できる',
+        H2.T.addFxRow('heal', 'fx', 'healAllOwn') === true &&
+        H2.doc.getElementById('editor-list').innerHTML.includes('value="healAllOwn" selected'));
+      const healAllRows = H2.T.getFxRows('heal', 'fx');
+      const haIdx = healAllRows.findIndex(r => r.kind === 'healAllOwn');
+      H2.doc.getElementById(`edf-heal-fx-${haIdx}-val`).value = '4';
+      check('回復効果：全体回復4を保存しても残る（リーダー回復も残る）',
+        H2.T.saveEditor() === true &&
+        H2.T.loadSavedRaw().cards.heal.fx.healAllOwn === 4 &&
+        H2.T.loadSavedRaw().cards.heal.fx.healLeader === 4,
+        JSON.stringify(H2.T.loadSavedRaw().cards.heal.fx));
+      check('回復効果：モンスターに「このモンスターを回復」を追加できる',
+        H2.T.addFxRow('fairy', 'ff', 'healSelf') === true &&
+        H2.doc.getElementById('editor-list').innerHTML.includes('value="healSelf" selected'));
+      check('回復効果：自己回復を保存しても残る',
+        H2.T.saveEditor() === true &&
+        H2.T.loadSavedRaw().cards.fairy.fanfare.healSelf === 1,
+        JSON.stringify(H2.T.loadSavedRaw().cards.fairy.fanfare));
+      check('回復効果：付与の内側に「自分のモンスター全体を回復」を選べる',
+        H2.T.addFxRow('heal', 'fx', 'grantLastwords') === true &&
+        H2.doc.getElementById('editor-list').innerHTML.includes('value="healAllOwn">自分のモンスター全体を回復'));
+      const grantHealRows = H2.T.getFxRows('heal', 'fx');
+      const ghIdx = grantHealRows.findIndex(r => r.kind === 'grantLastwords');
+      H2.doc.getElementById(`edf-heal-fx-${ghIdx}-gkind`).value = 'healAllOwn';
+      H2.doc.getElementById(`edf-heal-fx-${ghIdx}-gval`).value = '3';
+      check('回復効果：付与内の全体回復を保存しても残る',
+        H2.T.saveEditor() === true &&
+        H2.T.loadSavedRaw().cards.heal.fx.grantLastwords.healAllOwn === 3,
+        JSON.stringify(H2.T.loadSavedRaw().cards.heal.fx));
+    }
+
     // --- 召喚数値：編集画面で「出る数」を設定して保存できる ---
     const O2 = loadPage(PORT);
     O2.T.openEditor();
