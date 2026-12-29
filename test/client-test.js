@@ -492,6 +492,7 @@ const PORT = 3469;
       const deckSrc = ['slime', 'goblin', 'wolf', 'knight', 'fairy', 'skeleton', 'assassin', 'mage', 'treant', 'unicorn']
         .flatMap(id => [id, id, id]);
       const g = P2.T.localNewGame({ cards: src, deck: deckSrc });
+      g.turnCount = 2; // 先攻1ターン目の攻撃禁止を回避
       const me = g.players[0];
       me.energy = 10;
       const wolf = { uid: 777001, defId: 'wolf', atk: 3, hp: 2, maxHp: 2, sick: false, attacked: false, granted: [] };

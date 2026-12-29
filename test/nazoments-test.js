@@ -54,6 +54,7 @@ function setupGame() {
   const lo = game.resolveLoadout({ cards: JSON.parse(JSON.stringify(nazo.CARDS)), deck });
   const g = game.newGame('A', lo);
   game.startGame(g, 'B', lo, 0);
+  g.turnCount = 2; // 先攻1ターン目の攻撃禁止を回避して効果検証する
   return g;
 }
 let uidSeq = 900000;
@@ -162,7 +163,7 @@ function putFollower(g, pi, defId, opts = {}) {
   check('流言：相手フォロワーがタップされる', tf.tapped === true);
   game.playCard(g, 0, 0, null);
   game.endTurn(g, 0);
-  check('タップされたフォロワーは次のターン攻撃できない', tf.attacked === true);
+  check('タップされたフォロワーは自分のターン開始でアンタップする', tf.tapped === false && tf.attacked === false);
   const atk = putFollower(g, 1, 'nz_red_ashigaru');
   const hpBefore = me.hp;
   game.attack(g, 1, atk.uid, { type: 'leader' });
@@ -451,6 +452,41 @@ function putFollower(g, pi, defId, opts = {}) {
   const handBefore = me.hand.length;
   game.playCard(g, 0, 0, { side: 'foe', uid: tf2.uid });
   check('ワライグマ：破壊したら1枚ドロー', !foe.field.includes(tf2) && me.hand.length === handBefore);
+}
+
+{
+  // 歩く：場に対象がいなくてもドロー側を選んで発動できる
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_aruku' }];
+  const handBefore = me.hand.length;
+  const view = game.viewFor(g, 0).me.hand[0];
+  check('歩く：対象任意として届き、選択肢ごとの対象側が分かる',
+    view.targetOptional === true && JSON.stringify(view.choose.optionTargets) === '[null,"own"]');
+  const r = game.playCard(g, 0, 0, { choices: [0] });
+  check('歩く：対象なしで2枚ドローできる', !r.error && me.hand.length === handBefore - 1 + 2,
+    r.error || `手札${me.hand.length}`);
+  // バフ側を選んだら対象は必須
+  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_aruku' }];
+  const rBad = game.playCard(g, 0, 0, { choices: [1] });
+  check('歩く：バフ側は対象なしでは発動できない', !!rBad.error);
+  const own = putFollower(g, 0, 'nz_white_pawn');
+  const hpBefore = own.hp;
+  const r2 = game.playCard(g, 0, 0, { choices: [1], side: 'own', uid: own.uid });
+  check('歩く：バフ側は対象を選んで0/+1できる', !r2.error && own.hp === hpBefore + 1);
+}
+{
+  // 斜陽：相手モンスターがいなくてもドロー側を選んで発動できる
+  const g = setupGame(); const me = g.players[0];
+  me.energy = 20;
+  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_shayo' }];
+  const handBefore = me.hand.length;
+  const r = game.playCard(g, 0, 0, { choices: [0] });
+  check('斜陽：対象なしで1枚ドローできる', !r.error && me.hand.length === handBefore,
+    r.error || `手札${me.hand.length}`);
+  me.hand = [{ uid: uidSeq++, defId: 'nz_yellow_shayo' }];
+  const rBad = game.playCard(g, 0, 0, { choices: [1] });
+  check('斜陽：体力1側は対象なしでは発動できない', !!rBad.error);
 }
 
 console.log(`\n結果: ${passes}件合格 / ${failures}件失敗`);

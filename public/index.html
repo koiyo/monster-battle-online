@@ -56,7 +56,8 @@
   .minion .stats .a{color:#ffb14e;} .minion .stats .h{color:#7dd87d;} .minion .stats .h.hurt{color:#ff7d6b;}
   .minion .badges{position:absolute; top:-7px; right:-4px; display:flex; gap:2px;}
   .badge{font-size:.58rem; font-weight:800; padding:1px 5px; border-radius:8px; color:#fff;}
-  .badge.ward{background:var(--ward);} .badge.rush{background:var(--rush);} .badge.sick{background:#666;}
+  .badge.ward{background:var(--ward);} .badge.rush{background:var(--rush);} .badge.sick{background:#666;} .badge.tapped{background:#8a6d1f;}
+  .minion.tapped{opacity:.72; transform:rotate(-4deg);}
   .minion.can-attack{border-color:var(--good); cursor:pointer; box-shadow:0 0 8px rgba(76,175,125,.55);}
   .minion.selected{border-color:var(--accent); box-shadow:0 0 10px rgba(232,177,60,.8);}
   .minion.targetable{border-color:var(--bad); cursor:pointer; box-shadow:0 0 8px rgba(224,90,78,.6);}
@@ -452,8 +453,8 @@ function refreshLobbyDeckNote() { $('lobby-deck-note').textContent = savedDeckLa
 // ---- アクションのディスパッチ（モードで送信先を切り替え） ----
 // ---- 選択モーダル（効果の選択・手札選択） ----
 let choiceState = null;
-function showChoiceModal(title, labels, pick, onDone, allowCancel) {
-  choiceState = { labels, pick, onDone, selected: new Set() };
+function showChoiceModal(title, labels, pick, onDone, allowCancel, disabled) {
+  choiceState = { labels, pick, onDone, selected: new Set(), disabled: disabled || [] };
   $('choice-title').textContent = title;
   $('btn-choice-cancel').style.display = allowCancel === false ? 'none' : '';
   renderChoiceOptions();
@@ -462,10 +463,11 @@ function showChoiceModal(title, labels, pick, onDone, allowCancel) {
 function renderChoiceOptions() {
   const cs = choiceState;
   $('choice-options').innerHTML = cs.labels.map((label, i) =>
-    `<button type="button" class="btn${cs.selected.has(i) ? ' primary' : ''}" data-choice="${i}" style="text-align:left;">${cs.selected.has(i) ? '✓ ' : ''}${esc(label)}</button>`).join('');
+    `<button type="button" class="btn${cs.selected.has(i) ? ' primary' : ''}" data-choice="${i}"${cs.disabled[i] ? ' disabled' : ''} style="text-align:left;${cs.disabled[i] ? 'opacity:.45;' : ''}">${cs.selected.has(i) ? '✓ ' : ''}${esc(label)}${cs.disabled[i] ? '（対象がいません）' : ''}</button>`).join('');
   document.querySelectorAll('#choice-options [data-choice]').forEach(el => {
     el.onclick = () => {
       const i = parseInt(el.dataset.choice, 10);
+      if (cs.disabled[i]) return;
       if (cs.selected.has(i)) cs.selected.delete(i);
       else {
         if (cs.pick.max != null && cs.selected.size >= cs.pick.max) { toast(`${cs.pick.max}つまで選べます`); return; }
@@ -583,10 +585,11 @@ function bindTip(el) {
 function minionHtml(f, side) {
   const badges = [];
   if (f.ward) badges.push('<span class="badge ward">守護</span>');
+  if (f.tapped) badges.push('<span class="badge tapped">タップ中</span>');
   if (f.rush) badges.push('<span class="badge rush">疾走</span>');
   if (f.attr) badges.push(`<span class="badge">${f.attr}</span>`);
   if (f.sick) badges.push('<span class="badge sick">💤</span>');
-  let cls = 'minion';
+  let cls = 'minion' + (f.tapped ? ' tapped' : '');
   if (side === 'me' && cur.isMyTurn && f.canAttack && !sel) cls += ' can-attack';
   if (sel && sel.kind === 'attacker' && sel.uid === f.uid) cls += ' selected';
   if (sel) {
@@ -723,16 +726,26 @@ function onHandClick(i) {
     doPlay(i, sel.extra && Object.keys(sel.extra).length ? sel.extra : null); return;
   }
   const proceed = (extra) => {
-    if (c.needsTarget) {
-      const hasTarget = c.needsTarget === 'foe' ? cur.foe.field.length > 0
-        : c.needsTarget === 'foeOrLeader' ? true
-        : c.needsTarget === 'any' ? (cur.me.field.length + cur.foe.field.length) > 0
+    // 選択式（歩く・斜陽）：対象を取る選択肢を選んだときだけ対象選択へ進む。
+    // ドロー側だけなら場に対象がいなくてもそのまま発動できる。
+    let reqTarget = c.needsTarget;
+    if (c.choose && Array.isArray(extra.choices)) {
+      reqTarget = null;
+      for (const ci of extra.choices) {
+        const side = c.choose.optionTargets && c.choose.optionTargets[ci];
+        if (side) { reqTarget = side; break; }
+      }
+    }
+    if (reqTarget) {
+      const hasTarget = reqTarget === 'foe' ? cur.foe.field.length > 0
+        : reqTarget === 'foeOrLeader' ? true
+        : reqTarget === 'any' ? (cur.me.field.length + cur.foe.field.length) > 0
         : cur.me.field.length > 0;
       if (!hasTarget) {
-        if (c.targetOptional) { doPlay(i, Object.keys(extra).length ? extra : null); return; }
+        if (c.targetOptional && !c.choose) { doPlay(i, Object.keys(extra).length ? extra : null); return; }
         toast('対象のモンスターがいません'); return;
       }
-      sel = { kind: 'spell', handIndex: i, needsTarget: c.needsTarget, optional: !!c.targetOptional, extra };
+      sel = { kind: 'spell', handIndex: i, needsTarget: reqTarget, optional: !!c.targetOptional && !c.choose, extra };
       render();
       return;
     }
@@ -752,9 +765,14 @@ function onHandClick(i) {
     proceed(extra);
   };
   if (c.choose) {
+    const disabled = (c.choose.optionTargets || []).map(side =>
+      side === 'own' ? cur.me.field.length === 0
+      : side === 'foe' ? cur.foe.field.length === 0
+      : side === 'any' ? (cur.me.field.length + cur.foe.field.length) === 0
+      : false);
     showChoiceModal(`${c.name}：${c.choose.pick}つ選ぶ`, c.choose.options,
       { min: c.choose.pick, max: c.choose.pick },
-      (idxs) => afterChoose({ choices: idxs }));
+      (idxs) => afterChoose({ choices: idxs }), true, disabled);
     return;
   }
   afterChoose({});
@@ -780,6 +798,7 @@ function onMinionClick(side, uid) {
   if (side === 'me' && cur.isMyTurn) {
     const f = cur.me.field.find(x => x.uid === uid);
     if (!f) return;
+    if (cur.turnCount === 1) { toast('先攻1ターン目は攻撃できません'); return; }
     if (f.sick) { toast('出したターンは攻撃できません（召喚酔い）'); return; }
     if (!f.canAttack) { toast('このフォロワーはすでに攻撃しました'); return; }
     sel = { kind: 'attacker', uid };
@@ -842,7 +861,7 @@ function aiStep() {
   idx = me.hand.findIndex(c => c.defId === 'heal' && affordable(c));
   if (idx >= 0 && me.hp <= 10) { LG_playCard(lg, 1, idx, null); afterLocal(); return scheduleAi(); }
   // 4) 攻撃（守護がいれば守護へ。いなければ有利な戦闘を優先し、残りはリーダーへ）
-  const attacker = me.field.find(f => !f.sick && !f.attacked && f.atk > 0);
+  const attacker = lg.turnCount > 1 ? me.field.find(f => !f.sick && !f.attacked && f.atk > 0) : null;
   if (attacker) {
     const wards = foe.field.filter(f => foe.cards[f.defId].ward);
     let target;

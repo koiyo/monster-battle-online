@@ -10,14 +10,16 @@
 //
 // ルール要点:
 // - リーダーHP 20。手札4枚スタート、デッキ30枚。
-// - エネルギー（PP相当）はターン開始時に最大値+1（上限10）＆全回復。初手の上限は1から。
+// - エネルギー（マナ）は3からスタートし、自分のターン開始時に最大値+1（上限20）＆全回復。
+//   デッキの色混合による開始マナ減少は未決定のため未実装（READMEの未決定事項参照）。
 // - ターン開始時に1ドロー（先攻の1ターン目のみなし）。手札上限9枚。
+// - 先攻1ターン目は攻撃できない。ターン開始時に山札から引けなければLOで負け。
 // - フォロワーは場に最大5体。出してすぐは攻撃できない（召喚酔い）。「疾走」は即攻撃可。
 // - フォロワーはターンに1回、相手フォロワーか相手リーダーを攻撃できる。
 //   フォロワー同士は攻撃力分を同時に与え合う。体力0以下で破壊され捨て札（墓地）へ。
 // - 「守護」がいる間、相手はリーダーや他フォロワーを攻撃できない。
 // - ファンファーレ（場に出たとき）／ラストワード（破壊されたとき）効果あり。進化はなし。
-// - 山札切れは捨て札を再シャッフル。それも無ければ引くたび1ダメージ。
+// - 山札切れの捨て札再シャッフルはしない。効果ドローで引けない分は不発。
 // - 両者同時にHP0になった場合は手番プレイヤーの勝ち。
 
 // ===== カード定義（標準セット） =====
@@ -602,6 +604,7 @@ const START_HAND = 4;
 const HAND_LIMIT = 9;
 const FIELD_LIMIT = 5;
 const MAX_ENERGY_CAP = 20; // 謎メンツの高コスト（最大20）に対応
+const START_MAX_ENERGY = 3; // 3コススタート（色混合による減少は未決定のため未実装）
 
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) {
@@ -621,7 +624,7 @@ function makePlayer(name, loadout) {
     cards: lo.cards, // このプレイヤーのカードセット（定義参照はここから引く）
     customDeck: lo.custom,
     hp: START_HP, maxhp: START_HP,
-    energy: 0, maxEnergy: 0,
+    energy: 0, maxEnergy: 0, turnsStarted: 0,
     deck: shuffle(lo.deckList.map(makeCard)), hand: [], discard: [],
     field: [], // フォロワー実体 { uid, defId, atk, hp, maxHp, sick, attacked }
     fieldCard: null, // フィールドカード { uid, defId }（自分の場に1枚まで）
@@ -669,19 +672,17 @@ function startGame(g, name2, loadout2, firstPlayer) {
   startTurn(g, true);
 }
 
-// 山札切れ→捨て札再シャッフル、それも無ければ1ダメージ。手札上限を超える分は捨て札へ。
+// 山札から引く。捨て札の再シャッフルはしない（ドキュメントのLO仕様）。
+// 効果ドローで山札が空なら引けない分は不発（LOはターン開始ドローでのみ判定）。
+// 手札上限を超える分は捨て札へ。実際に引けた枚数を返す。
 function drawCards(g, p, n, silent) {
+  let drawn = 0;
   for (let i = 0; i < n; i++) {
     if (p.deck.length === 0) {
-      if (p.discard.length > 0) {
-        p.deck = shuffle(p.discard); p.discard = [];
-        if (!silent) addLog(g, `${p.name} は捨て札をシャッフルして山札に戻した`);
-      } else {
-        p.hp -= 1;
-        if (!silent) addLog(g, `${p.name} は山札切れで1ダメージ`);
-        continue;
-      }
+      if (!silent) addLog(g, `${p.name} は山札が空でカードを引けなかった`);
+      break;
     }
+    drawn++;
     const card = p.deck.pop();
     if (p.hand.length >= HAND_LIMIT) {
       p.discard.push(card);
@@ -690,6 +691,7 @@ function drawCards(g, p, n, silent) {
       p.hand.push(card);
     }
   }
+  return drawn;
 }
 
 // ターン開始: エネルギー最大値+1＆全回復、自軍フォロワーの召喚酔い・攻撃済みを解除、
@@ -698,7 +700,11 @@ function startTurn(g, isFirst) {
   if (g.phase !== 'playing') return;
   const me = g.players[g.turn];
   g.turnCount++;
-  me.maxEnergy = Math.min(MAX_ENERGY_CAP, me.maxEnergy + 1);
+  me.turnsStarted = (me.turnsStarted || 0) + 1;
+  // 3コススタート：最初の自分のターンは最大3、以降ターンごとに+1（上限20）
+  me.maxEnergy = me.turnsStarted === 1
+    ? Math.max(me.maxEnergy, START_MAX_ENERGY)
+    : Math.min(MAX_ENERGY_CAP, me.maxEnergy + 1);
   me.energy = me.maxEnergy;
   me.shield = false; // リーダー防御は自分のターン開始で切れる
   me.playsThisTurn = 0;
@@ -707,11 +713,18 @@ function startTurn(g, isFirst) {
   for (const f of me.field) {
     f.sick = false;
     f.attacksUsed = 0;
-    if (f.tapped) { f.tapped = false; f.attacked = true; } // タップ中はこのターン攻撃できない
-    else f.attacked = false;
+    f.tapped = false; // 自分のターン開始時にアンタップ
+    f.attacked = false;
   }
   addLog(g, `${me.name} のターン（ターン${Math.ceil(g.turnCount / 2)}）`, true);
   if (!isFirst) {
+    // LO：ターン開始時に山札から引けなかったら負け
+    if (me.deck.length === 0) {
+      addLog(g, `${me.name} はターン開始時に山札から引けず、LOで負け`, true);
+      me.hp = 0;
+      checkEnd(g);
+      return;
+    }
     drawCards(g, me, 1, false);
     if (checkEnd(g)) return;
   }
@@ -1363,7 +1376,7 @@ function resolveFx(g, pi, fx, ctx) {
     if (me.field.length) parts.push('自分のフォロワーすべてが攻撃できるようになった');
   }
   if (fx.readySelf && ctx.sourceF) {
-    ctx.sourceF.attacked = false; ctx.sourceF.sick = false; ctx.sourceF.attacksUsed = 0;
+    ctx.sourceF.attacked = false; ctx.sourceF.sick = false; ctx.sourceF.attacksUsed = 0; ctx.sourceF.tapped = false;
     parts.push(`${nameOf(me, ctx.sourceF)} をアンタップ`);
   }
   if (fx.gainMaxEnergy) {
@@ -1458,6 +1471,30 @@ function applyGrant(targetF, grantFx) {
   targetF.granted.push(JSON.parse(JSON.stringify(grantFx)));
 }
 
+// 効果1つ分が取る対象の側（'own'|'foe'|'any'|null）
+function fxTargetSide(fx) {
+  if (!fx) return null;
+  if (fx.targetAny || fx.bounceTarget || fx.bounceTargetMaxCost || fx.bounceTargetMaxCostByHand) return 'any';
+  if (fx.dmgTarget || fx.destroyTarget || fx.debuffTarget || fx.setHpTarget || fx.tapTarget ||
+      fx.promotionBattle || fx.bounceTargetToDeck) return 'foe';
+  if (fx.buffTarget || fx.buffTargetTemp || fx.grantLastwords || fx.sacrificeOwnDestroyFoe ||
+      fx.tapBuffTarget || fx.bounceOwnTarget || fx.bounceOwnSearchSameCost) return 'own';
+  return null;
+}
+// 選択式効果で、実際に選んだ選択肢が要求する対象の側。
+// 対象を取る選択肢を選んでいなければ null（歩くのドロー側など、対象なしで発動できる）。
+function chosenTargetSide(def, choices) {
+  const fx = def && (def.type === 'follower' ? def.fanfare : def.fx);
+  if (!fx || !fx.choose) return null;
+  const picks = Array.isArray(choices) && choices.length
+    ? choices : fx.choose.options.map((_, i) => i).slice(0, fx.choose.pick);
+  for (const i of picks) {
+    const side = fxTargetSide(fx.choose.options[i]);
+    if (side) return side;
+  }
+  return null;
+}
+
 // カードの対象選択が「任意」かどうか（付与だけが対象を取る効果の場合）。
 // 任意なら、対象を選ばなくてもカードは使える（付与だけが発動しない）。
 function isTargetOptional(def) {
@@ -1465,6 +1502,12 @@ function isTargetOptional(def) {
   if (def.type === 'follower') return !!def.needsTarget; // ファンファーレ対象は任意（いなければ不発）
   const fx = def.fx || {};
   if (fx.bounceOnlyIfDeckOdd) return true;
+  // 選択式：対象不要の選択肢だけで pick 数を満たせるなら対象は任意
+  // （歩く・斜陽は場に対象がいなくてもドロー側を選んで使える）
+  if (fx.choose) {
+    const free = fx.choose.options.filter(o => !fxTargetSide(o)).length;
+    if (free >= fx.choose.pick) return true;
+  }
   return !!fx.grantLastwords && !fx.dmgTarget && !fx.destroyTarget && !fx.buffTarget && !fx.buffTargetTemp && !fx.debuffTarget && !fx.setHpTarget && !fx.tapTarget && !fx.bounceTarget;
 }
 
@@ -1634,19 +1677,22 @@ function playCard(g, pi, handIndex, target) {
     // スペル
     let targetF = null;
     let targetLeader = false;
-    if (def.needsTarget) {
-      if (!target) {
+    // 選択式（歩く・斜陽）：対象を取る選択肢を選んだときだけ対象が必須。
+    // ドロー側だけを選んだ場合は場に対象がいなくても発動できる。
+    const reqSide = def.fx.choose ? chosenTargetSide(def, extra.choices) : def.needsTarget;
+    if (def.needsTarget && reqSide) {
+      if (!target || target.uid == null && target.side !== 'leader') {
         // 付与だけが対象を取るスペルは、対象なしでも使える（付与だけ発動しない）
-        if (!isTargetOptional(def)) return { error: '対象を選んでください' };
+        if (!isTargetOptional(def) || def.fx.choose) return { error: '対象を選んでください' };
       } else {
         if (target.side === 'leader') {
           if (def.needsTarget !== 'foeOrLeader') return { error: '対象を選んでください' };
           targetLeader = true;
         } else {
           if (target.side !== 'foe' && target.side !== 'own') return { error: '対象を選んでください' };
-          if ((def.needsTarget === 'foe' || def.needsTarget === 'foeOrLeader') && target.side !== 'foe') return { error: '相手のモンスターを選んでください' };
-          if (def.needsTarget === 'own' && target.side !== 'own') return { error: '自分のモンスターを選んでください' };
-          // needsTarget === 'any' はどちらでもよい
+          if ((reqSide === 'foe' || reqSide === 'foeOrLeader') && target.side !== 'foe') return { error: '相手のモンスターを選んでください' };
+          if (reqSide === 'own' && target.side !== 'own') return { error: '自分のモンスターを選んでください' };
+          // reqSide === 'any' はどちらでもよい
           const owner = target.side === 'foe' ? foe : me;
           targetF = owner.field.find(f => f.uid === target.uid);
           if (!targetF) return { error: '対象のモンスターがいません' };
@@ -1821,6 +1867,7 @@ function attack(g, pi, attackerUid, target) {
   if (!atk) return { error: 'そのフォロワーはいません' };
   const atkDef = me.cards[atk.defId];
   if (!target || (target.type !== 'leader' && target.type !== 'follower')) return { error: '攻撃対象を選んでください' };
+  if (g.turnCount === 1 && pi === g.firstPlayer) return { error: '先攻1ターン目は攻撃できません' };
   if (atk.sick && !(atkDef.rushVsFollower && target.type === 'follower')) {
     return { error: '出したターンには攻撃できません（召喚酔い）' };
   }
@@ -1847,6 +1894,7 @@ function attack(g, pi, attackerUid, target) {
   const maxAttacks = atkDef.doubleAttack ? 2 : 1;
   atk.attacked = atk.attacksUsed >= maxAttacks;
   atk.sick = false;
+  atk.tapped = true; // 攻撃するとタップする（アンタップ効果で戻せる）
 
   // 攻撃時トリガー（自分＋味方の攻撃に反応するもの）
   for (const gfx of ((atk.grantedTriggers || {}).onAttack || [])) {
@@ -1865,8 +1913,8 @@ function attack(g, pi, attackerUid, target) {
       if (parts.length) addLog(g, `${aDef.name}： ${parts.join('、')}`);
     }
   }
-  // 防御時トリガー
-  if (tf && tf.hp > 0) {
+  // 防御時トリガー（タップ中のモンスターはブロックしていないので発動しない）
+  if (tf && tf.hp > 0 && !tf.tapped) {
     const tfDef = foe.cards[tf.defId];
     if (tfDef.onBlock) {
       const parts = resolveFx(g, 1 - pi, tfDef.onBlock, { sourceF: tf, attackerF: atk });
@@ -1886,12 +1934,12 @@ function attack(g, pi, attackerUid, target) {
     } else if (tf && foe.field.includes(tf)) {
       const tfDef = foe.cards[tf.defId];
       const dmgToTf = effAtk(g, pi, atk);
-      const dmgToAtk = effAtk(g, 1 - pi, tf);
+      const dmgToAtk = tf.tapped ? 0 : effAtk(g, 1 - pi, tf); // タップ中は反撃なし
       tf.hp -= dmgToTf;
       if (tfDef.combatImmune && tf.hp < 1) tf.hp = 1;
       atk.hp -= dmgToAtk;
       if (atkDef.combatImmune && atk.hp < 1) atk.hp = 1;
-      addLog(g, `${atkDef.name} の攻撃： ${tfDef.name} と戦闘（${dmgToTf} ⇔ ${dmgToAtk}）`);
+      addLog(g, `${atkDef.name} の攻撃： ${tfDef.name} と戦闘（${dmgToTf} ⇔ ${dmgToAtk}${tf.tapped ? '・タップ中で反撃なし' : ''}）`);
       // 戦闘勝利時トリガー
       if (tf.hp <= 0 && atk.hp > 0) {
         for (const gfx of ((atk.grantedTriggers || {}).onCombatWin || [])) {
@@ -1991,8 +2039,8 @@ function followerView(g, ownerPi, f, cards) {
     uid: f.uid, defId: f.defId,
     name: def.name, icon: def.icon, color: def.color, cost: def.cost,
     atk: effAtk(g, ownerPi, f), hp: f.hp, maxHp: f.maxHp, attr: def.attr || null,
-    ward: !!def.ward, rush: !!def.rush,
-    sick: f.sick, canAttack: (!f.sick || !!def.rushVsFollower) && !f.attacked && effAtk(g, ownerPi, f) > 0,
+    ward: !!def.ward, rush: !!def.rush, tapped: !!f.tapped,
+    sick: f.sick, canAttack: g.turnCount > 1 && (!f.sick || !!def.rushVsFollower) && !f.attacked && effAtk(g, ownerPi, f) > 0,
     grantedCount: (f.granted || []).length,
     text: def.text,
     fxText,
@@ -2038,7 +2086,9 @@ function viewFor(g, pi) {
           needsTarget: def.needsTarget || null,
           targetOptional: isTargetOptional(def),
           choose: (() => { const fx = def.type === 'follower' ? def.fanfare : def.fx;
-            return fx && fx.choose ? { pick: fx.choose.pick, options: fx.choose.options.map(o => describeFx(o).join('、')) } : null; })(),
+            return fx && fx.choose ? { pick: fx.choose.pick,
+              options: fx.choose.options.map(o => describeFx(o).join('、')),
+              optionTargets: fx.choose.options.map(o => fxTargetSide(o)) } : null; })(),
           discardChoice: (() => { const fx = def.type === 'follower' ? def.fanfare : def.fx;
             return fx && fx.discardChoice ? { min: fx.discardChoice.min, max: fx.discardChoice.max, returnToDeck: !!fx.discardChoice.returnToDeck } : null; })(),
           text: def.text,
@@ -2057,6 +2107,7 @@ const __exports = {
   CARDS, DECK_LIST, DECK_SIZE, MAX_COPIES, TOKEN_ID, MAX_CARD_KINDS, MAX_ENERGY_CAP, ATTRS,
   newGame, startGame, playCard, attack, endTurn, surrender, restart, viewFor, resolveChoice, effCost, effAtk,
   resolveLoadout, sanitizeCardSet, sanitizeCard, validateDeck, describeFx, describeCard, isTargetOptional,
+  START_MAX_ENERGY, fxTargetSide, chosenTargetSide,
   // テスト用に内部関数も公開
   _internal: { makePlayer, makeCard, drawCards, startTurn, checkEnd, resolveDeaths, resolveFx, isStandardLoadout },
 };

@@ -15,6 +15,7 @@ function check(label, cond, extra = '') {
 function freshGame() {
   const g = game.newGame('A');
   game.startGame(g, 'B', null, 0);
+  g.turnCount = 2; // 単体テストは先攻1ターン目の攻撃禁止に引っかからない状態から始める
   return g;
 }
 function setHand(p, defIds) {
@@ -42,7 +43,7 @@ function unitTests() {
     check('初期HPは両者20', g.players[0].hp === 20 && g.players[1].hp === 20);
     check('初期手札は両者4枚', g.players[0].hand.length === 4 && g.players[1].hand.length === 4);
     check('山札は両者26枚（30-4）', g.players[0].deck.length === 26 && g.players[1].deck.length === 26);
-    check('先手の初ターンはエネルギー1（最大1）', g.players[0].energy === 1 && g.players[0].maxEnergy === 1);
+    check('先手の初ターンは3コススタート（エネルギー3/最大3）', g.players[0].energy === 3 && g.players[0].maxEnergy === 3);
     check('先手はA（turn=0）でフェーズはplaying', g.turn === 0 && g.phase === 'playing');
   }
   // デッキ・カードプール構成
@@ -60,10 +61,10 @@ function unitTests() {
     const g = freshGame();
     const [A, B] = g.players;
     game.endTurn(g, 0); // Bの1ターン目
-    check('後手の初ターンもエネルギー1', B.maxEnergy === 1 && B.energy === 1);
+    check('後手の初ターンも3コススタート', B.maxEnergy === 3 && B.energy === 3);
     check('後手はターン開始時に1ドロー（手札4→5）', B.hand.length === 5, `手札${B.hand.length}`);
     game.endTurn(g, 1); // Aの2ターン目
-    check('2ターン目で最大エネルギーが2に増える', A.maxEnergy === 2 && A.energy === 2);
+    check('2ターン目で最大エネルギーが4に増える', A.maxEnergy === 4 && A.energy === 4);
     check('先手も2ターン目からはドローする（手札4→5）', A.hand.length === 5);
     A.maxEnergy = 20;
     game.endTurn(g, 0); game.endTurn(g, 1);
@@ -82,8 +83,13 @@ function unitTests() {
     setHand(A, ['assassin']);
     game.playCard(g, 0, 0);
     const asn = A.field.find(f => f.defId === 'assassin');
+    g.turnCount = 1; // 先攻1ターン目に戻して確認
+    const rFirst = game.attack(g, 0, asn.uid, { type: 'leader' });
+    check('先攻1ターン目は疾走でも攻撃できない', !!rFirst.error && B.hp === 20, rFirst.error || '');
+    game.endTurn(g, 0); game.endTurn(g, 1); // Aの2ターン目
     const r2 = game.attack(g, 0, asn.uid, { type: 'leader' });
-    check('疾走：出したターンから攻撃できる（B HP20→17）', !r2.error && B.hp === 17, `B HP${B.hp}`);
+    check('疾走：2ターン目以降は攻撃できる（B HP20→17）', !r2.error && B.hp === 17, `B HP${B.hp}`);
+    check('攻撃したフォロワーはタップする', asn.tapped === true);
   }
   // 戦闘の相打ち（攻撃力分を同時に与え合う）
   {
@@ -236,14 +242,32 @@ function unitTests() {
     const discardBefore = A.discard.length;
     game._internal.drawCards(g, A, 1, false);
     check('手札上限9枚：溢れたカードは捨て札へ', A.hand.length === 9 && A.discard.length === discardBefore + 1);
-    A.deck = []; A.discard = [];
+    A.deck = []; A.discard = [{ uid: 1, defId: 'slime' }];
     const hpBefore = A.hp;
-    game._internal.drawCards(g, A, 1, false);
-    check('山札も捨て札も無いと1ダメージ', A.hp === hpBefore - 1);
-    A.discard = [{ uid: 1, defId: 'slime' }];
-    A.hand = A.hand.slice(0, 8);
-    game._internal.drawCards(g, A, 1, false);
-    check('山札切れ時は捨て札を再シャッフルして引ける', A.hand.length === 9 && A.deck.length === 0);
+    const drawn = game._internal.drawCards(g, A, 1, false);
+    check('効果ドロー：山札が空なら捨て札を再シャッフルせず不発（ダメージなし）',
+      drawn === 0 && A.hp === hpBefore && A.discard.length === 1);
+  }
+  // LO（ターン開始時に引けなければ負け）
+  {
+    const g = freshGame();
+    const [A, B] = g.players;
+    B.deck = [];
+    game.endTurn(g, 0); // Bのターン開始ドローでLO
+    check('LO：ターン開始時に山札が空なら負け', g.phase === 'over' && g.winner === 0);
+  }
+  // タップ中は反撃なし・自分のターン開始でアンタップ
+  {
+    const g = freshGame();
+    const [A, B] = g.players;
+    game.endTurn(g, 0); game.endTurn(g, 1); // Aの2ターン目（先攻初ターン攻撃禁止を回避）
+    const atk = place(g, 0, 'wolf');
+    const tf = place(g, 1, 'golem'); tf.tapped = true;
+    const r = game.attack(g, 0, atk.uid, { type: 'follower', uid: tf.uid });
+    check('タップ中のモンスターは反撃しない', !r.error && atk.hp === 2 && tf.hp === 2,
+      `atk HP${atk.hp} / tf HP${tf.hp}`);
+    game.endTurn(g, 0); // Bのターン開始
+    check('自分のターン開始時にアンタップする', tf.tapped === false && tf.attacked === false);
   }
   // 勝敗判定
   {
@@ -382,7 +406,7 @@ function unitTests() {
     game.playCard(g, 0, 0);
     check('編集したファンファーレ数値が反映される（相手リーダー20→15）', B.hp === 15, `B HP${B.hp}`);
     const g2 = game.newGame('A', lo);
-    game.startGame(g2, 'B', null, 0);
+    game.startGame(g2, 'B', null, 0); g2.turnCount = 2;
     const all = [...g2.players[0].hand, ...g2.players[0].deck].map(c => c.defId).sort();
     check('カスタムデッキの構成どおりに山札＋手札が配られる',
       JSON.stringify(all) === JSON.stringify(game.DECK_LIST.slice().sort()));
@@ -462,8 +486,8 @@ function unitTests() {
     const g = game.newGame('A');
     game.startGame(g, 'B', null, 1); // 席1（後から参加した側）を先攻に指定
     check('先攻指定：席1を先攻にできる（turn=1・firstPlayer=1）', g.turn === 1 && g.firstPlayer === 1);
-    check('先攻指定：先攻側だけエネルギー1、後攻はまだ始まっていない',
-      g.players[1].energy === 1 && g.players[1].maxEnergy === 1 && g.players[0].maxEnergy === 0);
+    check('先攻指定：先攻側だけ3コススタート、後攻はまだ始まっていない',
+      g.players[1].energy === 3 && g.players[1].maxEnergy === 3 && g.players[0].maxEnergy === 0);
     check('先攻指定：ビューにも firstPlayer が両席とも同じ値で入る',
       game.viewFor(g, 0).firstPlayer === 1 && game.viewFor(g, 1).firstPlayer === 1);
     let seen0 = 0, seen1 = 0, okAll = true;
@@ -471,12 +495,12 @@ function unitTests() {
       const gg = game.newGame('A'); game.startGame(gg, 'B');
       if (gg.firstPlayer === 0) seen0++; else if (gg.firstPlayer === 1) seen1++; else okAll = false;
       if (gg.turn !== gg.firstPlayer) okAll = false;
-      if (gg.players[gg.firstPlayer].energy !== 1) okAll = false;
+      if (gg.players[gg.firstPlayer].energy !== 3) okAll = false;
       if (gg.players[1 - gg.firstPlayer].maxEnergy !== 0) okAll = false;
       if (gg.players[0].hand.length !== 4 || gg.players[1].hand.length !== 4) okAll = false;
     }
     check('ランダム先攻：100回中、先攻が両席とも現れる', seen0 > 0 && seen1 > 0, `席0:${seen0}回 席1:${seen1}回`);
-    check('ランダム先攻：常に turn=firstPlayer・先攻だけエネルギー1・両者手札4枚', okAll);
+    check('ランダム先攻：常に turn=firstPlayer・先攻だけ3コス・両者手札4枚', okAll);
   }
   // 複数効果：サニタイズで複数キーが保持される
   {
@@ -656,7 +680,7 @@ function unitTests() {
     customCards.treant.lastwords = { summon: 3 };
     const lo = game.resolveLoadout({ cards: customCards, deck: game.DECK_LIST.slice() });
     const g = game.newGame('A', lo);
-    game.startGame(g, 'B', null, 0);
+    game.startGame(g, 'B', null, 0); g.turnCount = 2;
     const [A] = g.players;
     const treant = place(g, 0, 'treant', { hp: 3 });
     const golem = place(g, 1, 'golem');
@@ -674,7 +698,7 @@ function unitTests() {
       A2.field.filter(f => f.defId === 'slime_token').length === 1);
     // 場の上限を超える分は出ない
     const g3 = game.newGame('A', lo);
-    game.startGame(g3, 'B', null, 0);
+    game.startGame(g3, 'B', null, 0); g3.turnCount = 2;
     const [A3] = g3.players;
     for (let i = 0; i < 4; i++) place(g3, 0, 'slime');
     const treant3 = place(g3, 0, 'treant', { hp: 3 });
@@ -726,7 +750,7 @@ function unitTests() {
     check('付与：付与カード入りの持ち込みが採用される', lo.fallback === false && lo.custom === true);
 
     const g = game.newGame('A', lo);
-    game.startGame(g, 'B', null, 0);
+    game.startGame(g, 'B', null, 0); g.turnCount = 2;
     const [A, B] = g.players;
     A.energy = 10;
     const wolf = place(g, 0, 'wolf'); // 3/2
@@ -757,7 +781,7 @@ function unitTests() {
 
     // 付与（召喚）：倒れたらミニスライムが2体出る
     const g2 = game.newGame('A', lo);
-    game.startGame(g2, 'B', null, 0);
+    game.startGame(g2, 'B', null, 0); g2.turnCount = 2;
     const [A2] = g2.players;
     A2.energy = 10;
     const slime = place(g2, 0, 'slime'); // 1/2
@@ -771,7 +795,7 @@ function unitTests() {
 
     // 対象なし・不正な対象
     const g3 = game.newGame('A', lo);
-    game.startGame(g3, 'B', null, 0);
+    game.startGame(g3, 'B', null, 0); g3.turnCount = 2;
     const [A3] = g3.players;
     A3.energy = 10;
     setHand(A3, ['gdraw']);
@@ -787,7 +811,7 @@ function unitTests() {
 
     // ファンファーレ付与
     const g4 = game.newGame('A', lo);
-    game.startGame(g4, 'B', null, 0);
+    game.startGame(g4, 'B', null, 0); g4.turnCount = 2;
     const [A4, B4] = g4.players;
     A4.energy = 10;
     const wolf4 = place(g4, 0, 'wolf');
@@ -881,8 +905,8 @@ async function integrationTests() {
     check('両者揃って対戦開始', latestState(A).state.phase === 'playing');
     const stA0 = latestState(A).state;
     const first0 = stA0.isMyTurn ? stA0.me : stA0.foe;
-    check('初期状態：両者HP20・手札4枚・先手エネルギー1',
-      stA0.me.hp === 20 && stA0.foe.hp === 20 && stA0.me.hand.length === 4 && first0.energy === 1);
+    check('初期状態：両者HP20・手札4枚・先手は3コススタート',
+      stA0.me.hp === 20 && stA0.foe.hp === 20 && stA0.me.hand.length === 4 && first0.energy === 3);
     const stB0 = latestState(B).state;
     check('先攻・後攻ランダム：両クライアントで firstPlayer が一致し、手番と一致する',
       (stA0.firstPlayer === 0 || stA0.firstPlayer === 1) &&
